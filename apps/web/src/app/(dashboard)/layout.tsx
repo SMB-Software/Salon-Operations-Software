@@ -1,6 +1,23 @@
 import { AppShell } from '@/components/layout/app-shell';
+import { SessionGuard } from '@/features/auth/components/session-guard';
+import { UserMenu } from '@/features/auth/components/user-menu';
+import { BranchSwitcher, BusinessSwitcher } from '@/features/tenants/components/business-switcher';
 
-// Phase 1: guard this group: redirect to /login when there is no session.
+/** The app: signed in, with an active business (SessionGuard redirects otherwise). */
 export default function DashboardLayout({ children }: LayoutProps<'/'>) {
-  return <AppShell>{children}</AppShell>;
+  return (
+    <SessionGuard require="business">
+      <AppShell
+        headerStart={
+          <>
+            <BusinessSwitcher />
+            <BranchSwitcher />
+          </>
+        }
+        headerEnd={<UserMenu />}
+      >
+        {children}
+      </AppShell>
+    </SessionGuard>
+  );
 }

@@ -1,0 +1,46 @@
+{
+  "common": {
+    "save": "Save",
+    "saving": "Saving…",
+    "cancel": "Cancel",
+    "close": "Close",
+    "retry": "Try again",
+    "loading": "Loading…",
+    "soon": "Soon"
+  },
+  "nav": {
+    "groups": {
+      "overview": "Overview",
+      "frontDesk": "Front desk",
+      "business": "Business",
+      "administration": "Administration",
+      "platform": "Platform"
+    },
+    "dashboard": "Dashboard",
+    "appointments": "Appointments",
+    "customers": "Clients",
+    "pos": "Point of sale",
+    "services": "Services",
+    "employees": "Staff",
+    "commissions": "Commissions",
+    "packages": "Packages",
+    "inventory": "Inventory",
+    "expenses": "Expenses",
+    "reports": "Reports",
+    "marketing": "Marketing",
+    "settings": "Settings",
+    "platformTenants": "Businesses"
+  },
+  "shell": {
+    "skipToContent": "Skip to content",
+    "toggleSidebar": "Toggle sidebar",
+    "notifications": "Notifications (coming soon)",
+    "allBranches": "All branches",
+    "branch": "Branch",
+    "switchBusiness": "Switch business",
+    "createBusiness": "Create a business",
+    "account": "Your account",
+    "signOut": "Sign out",
+    "signOutEverywhere": "Sign out on all devices"
+  }
+}

@@ -14,14 +14,29 @@ describe('navigation', () => {
     expect(groups.find((g) => g.title === 'Administration')).toBeUndefined();
   });
 
-  it('lists everything when there is no session yet', () => {
-    const total = navigation.reduce((n, g) => n + g.items.length, 0);
-    expect(visibleNavigation(null).reduce((n, g) => n + g.items.length, 0)).toBe(total);
+  it('lists only unrestricted items while the session loads', () => {
+    const items = visibleNavigation(null).flatMap((g) => g.items);
+    expect(items.every((i) => !i.permission)).toBe(true);
+    expect(items.map((i) => i.href)).toContain('/dashboard');
   });
 
-  it('only marks Phase 0 modules as available', () => {
+  it('shows the platform section to platform staff only', () => {
+    const titles = (perms: string[]) => visibleNavigation(new Set(perms)).map((g) => g.title);
+    expect(titles(['settings.view'])).not.toContain('Platform');
+    expect(titles(['platform.tenants.view'])).toContain('Platform');
+  });
+
+  it('marks Phase 0 and 1 modules as available', () => {
     const available = navigation.flatMap((g) => g.items).filter(isAvailable);
-    expect(available.map((i) => i.href)).toEqual(['/dashboard']);
+    expect(available.map((i) => i.href)).toEqual(['/dashboard', '/settings', '/platform/tenants']);
+  });
+
+  it('has a message for every item and group', async () => {
+    const { default: messages } = await import('@/i18n/messages/en-LK.json');
+    for (const group of navigation) {
+      expect(messages.nav.groups).toHaveProperty(group.key);
+      for (const item of group.items) expect(messages.nav).toHaveProperty(item.key);
+    }
   });
 
   it('uses unique routes', () => {

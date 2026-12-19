@@ -28,6 +28,7 @@ Vitest everywhere is deliberate: NestJS 12 scaffolds it, it's ESM-native, and on
 | Variable                      | Role               | Purpose                                   |
 | ----------------------------- | ------------------ | ----------------------------------------- |
 | `TEST_DATABASE_URL`           | `salon_app`        | What the API uses at runtime; RLS applies |
+| `TEST_SYSTEM_DATABASE_URL`    | `salon_system`     | Sign-in, onboarding and platform paths    |
 | `TEST_MIGRATION_DATABASE_URL` | owner (`postgres`) | Arranging fixtures and cleanup only       |
 
 Without them, database suites are **skipped**, not faked, and the readiness test asserts the 503 path instead. Locally (Docker running):
@@ -37,13 +38,27 @@ pnpm docker:up
 # the init script creates the salon_test database and the salon_app role
 MIGRATION_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/salon_test pnpm --filter @salon/api exec prisma migrate deploy
 TEST_DATABASE_URL=postgresql://salon_app:salon_app_dev_password@localhost:5432/salon_test \
+TEST_SYSTEM_DATABASE_URL=postgresql://salon_system:salon_system_dev_password@localhost:5432/salon_test \
 TEST_MIGRATION_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/salon_test \
 pnpm test:e2e
 ```
 
-CI runs the same steps against a PostgreSQL 17 service container.
+CI runs the same steps against a PostgreSQL 17 service container (it enables the `salon_system` login first). The test setup turns rate limiting off (`THROTTLE_ENABLED=false`) and captures email in memory (`MAIL_TRANSPORT=memory`).
 
-Test data rules: every test creates its own tenants with random UUIDs and removes them afterwards. Suites never depend on seed data except the permission catalog. Mock data is never written to a non-test database.
+Test data rules: every test creates its own users and tenants with unique emails and slugs, so suites can run against a database that already holds earlier runs (audit rows can't be deleted). Suites never depend on seed data except the permission catalog. Mock data is never written to a non-test database.
+
+## Phase 1 verification record
+
+Run on the Phase 1 codebase (Windows 10, Node 22, Docker PostgreSQL 17 and Mailpit):
+
+| Check                                        | Command                                           | Result                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Full gate                                    | `pnpm check`                                      | ✅ format, lint, typecheck; shared 8, API 84, web 29 tests                                                    |
+| API e2e with DB                              | `pnpm test:e2e` with the three `TEST_*` variables | ✅ 63 passed: HTTP pipeline, auth flows, core platform, route access rules, tenant isolation (all new tables) |
+| Web production build                         | `pnpm --filter @salon/web build`                  | ✅ all routes prerendered                                                                                     |
+| Playwright smoke + journey (desktop, mobile) | `E2E_JOURNEY=1 pnpm --filter @salon/web test:e2e` | ✅ 9 passed, 5 skipped (the journey runs on desktop only)                                                     |
+
+The journey needs the API running with `MAIL_TRANSPORT=smtp` pointed at Mailpit (`docker compose --profile mail up -d`), because it reads sign-up and invitation links from Mailpit's API. Without `E2E_JOURNEY=1` it is skipped, so `test:e2e` still works with only the web dev server. It is not in CI yet.
 
 ## Phase 0 verification record
 

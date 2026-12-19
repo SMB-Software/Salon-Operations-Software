@@ -1,9 +1,9 @@
-import type { PaginationMeta } from './pagination.js';
+import type { CursorPaginationMeta, PaginationMeta } from './pagination.js';
 
 /** Every successful API response body. `meta` is present on paginated lists. */
 export interface ApiSuccessResponse<T> {
   data: T;
-  meta?: PaginationMeta;
+  meta?: PaginationMeta | CursorPaginationMeta;
 }
 
 /** Every error response body. See docs/11-api-standards.md. */

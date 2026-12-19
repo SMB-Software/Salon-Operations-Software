@@ -78,7 +78,7 @@ Some operations legitimately run without a tenant or across tenants:
 | Inviting a user whose email already exists elsewhere | `users` row is global                           |
 | Platform administration                              | Spans tenants by definition                     |
 
-Phase 1 adds a separate **`SystemPrismaService`** that connects as a distinct role (`salon_system`, with `BYPASSRLS`) through `DATABASE_SYSTEM_URL`. Only the `auth`, `tenants` (onboarding) and `platform` modules may inject it, which is enforced by an ESLint `no-restricted-imports` rule and code review. Every use writes an audit log entry. Keeping two clients makes "this code is unscoped" visible in the constructor, instead of being a flag someone can flip.
+A separate **`SystemPrismaService`** connects as a distinct role (`salon_system`, with `BYPASSRLS` but not a superuser) through `DATABASE_SYSTEM_URL`. Only `database`, `auth`, `users` (identity and invitations: a user isn't in a tenant yet when they sign in or accept), `tenants` (onboarding) and `platform` may import it, which is enforced by an ESLint `no-restricted-imports` rule in `apps/api/eslint.config.js` and code review. Changes it makes to tenant data (onboarding, accepted invitations, suspensions) are audited. Keeping two clients makes "this code is unscoped" visible in the constructor, instead of being a flag someone can flip.
 
 ## Branch-level access
 

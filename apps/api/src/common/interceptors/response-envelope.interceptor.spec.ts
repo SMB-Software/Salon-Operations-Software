@@ -1,5 +1,6 @@
 import type { CallHandler, ExecutionContext } from '@nestjs/common';
 import { firstValueFrom, of } from 'rxjs';
+import { CursorPaginatedResult, TimeIdCursor } from '../dto/cursor-pagination.dto.js';
 import { PaginatedResult, PaginationQueryDto } from '../dto/pagination.dto.js';
 import { ResponseEnvelopeInterceptor } from './response-envelope.interceptor.js';
 
@@ -24,6 +25,20 @@ describe('ResponseEnvelopeInterceptor', () => {
       data: [1, 2],
       meta: { page: 2, pageSize: 10, totalItems: 25, totalPages: 3 },
     });
+  });
+
+  it('adds cursor meta for CursorPaginatedResult', async () => {
+    expect(await wrap(new CursorPaginatedResult(['a'], { limit: 1, nextCursor: 'abc' }))).toEqual({
+      data: ['a'],
+      meta: { limit: 1, nextCursor: 'abc' },
+    });
+  });
+
+  it('round-trips keyset cursors and rejects garbage', () => {
+    const at = new Date('2026-12-19T04:30:00.000Z');
+    const id = '0193f0c4-0000-7000-8000-000000000001';
+    expect(TimeIdCursor.decode(TimeIdCursor.encode(at, id))).toEqual({ createdAt: at, id });
+    expect(TimeIdCursor.decode('not-a-cursor')).toBeNull();
   });
 
   it('leaves empty (204) responses empty', async () => {

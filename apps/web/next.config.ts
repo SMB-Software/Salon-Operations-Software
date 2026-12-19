@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  // `/` has no page of its own. Phase 1: send signed-out visitors to /login instead.
+  // `/` has no page of its own; the dashboard's SessionGuard sends signed-out visitors to /login.
   async redirects() {
     return [{ source: '/', destination: '/dashboard', permanent: false }];
   },

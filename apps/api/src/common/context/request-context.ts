@@ -1,21 +1,32 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import type { PlatformRoleKey } from '@salon/shared';
 
 /**
- * The authenticated actor of a request, resolved by the auth guard (Phase 1)
- * from a verified access token — never from client-supplied headers or body.
+ * The authenticated actor of a request, resolved by JwtAuthGuard from a
+ * verified access token and the database — never from client-supplied
+ * headers or body.
  */
 export interface RequestPrincipal {
   userId: string;
-  /** Active tenant chosen at sign-in / tenant switch. Null for platform-only sessions. */
+  /** The auth session (refresh-token family) the access token belongs to. */
+  sessionId: string;
+  /** Active tenant chosen at sign-in / tenant switch. Null for tenant-less sessions. */
   tenantId: string | null;
+  platformRole: PlatformRoleKey | null;
   /** Branches the user may act in, or 'ALL' (membership.all_branches). */
   branchAccess: 'ALL' | readonly string[];
+  /** Tenant permissions in the active tenant, plus platform permissions. */
   permissions: ReadonlySet<string>;
+  /** Snapshot for audit entries. */
+  fullName: string;
+  email: string;
 }
 
 export interface RequestContextStore {
   requestId: string;
+  ip?: string;
+  userAgent?: string;
   principal?: RequestPrincipal;
 }
 
@@ -51,6 +62,13 @@ export const RequestContext = {
     return storage.getStore()?.principal;
   },
 
+  /** The authenticated principal. Throws 401 on unauthenticated requests. */
+  requirePrincipal(): RequestPrincipal {
+    const principal = storage.getStore()?.principal;
+    if (!principal) throw new UnauthorizedException('Authentication required');
+    return principal;
+  },
+
   /**
    * The current tenant id. Throws 403 when the request has no tenant context,
    * so tenant-scoped code can never silently run unscoped.
@@ -61,5 +79,25 @@ export const RequestContext = {
       throw new ForbiddenException('No active business selected for this request');
     }
     return tenantId;
+  },
+
+  /** Whether the principal may act in `branchId` (branch-level access, ADR-007). */
+  canAccessBranch(branchId: string): boolean {
+    const access = storage.getStore()?.principal?.branchAccess;
+    if (!access) return false;
+    return access === 'ALL' || access.includes(branchId);
+  },
+
+  /** 403 unless the principal may act in `branchId`. Use for writes. */
+  assertBranchAccess(branchId: string): void {
+    if (!RequestContext.canAccessBranch(branchId)) {
+      throw new ForbiddenException('You do not have access to this branch');
+    }
+  },
+
+  /** Branch ids to filter reads by, or null when the principal sees every branch. */
+  branchFilter(): readonly string[] | null {
+    const access = RequestContext.requirePrincipal().branchAccess;
+    return access === 'ALL' ? null : access;
   },
 };

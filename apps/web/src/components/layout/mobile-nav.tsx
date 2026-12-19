@@ -5,12 +5,13 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { visibleNavigation } from '@/config/navigation';
+import { useSessionPermissions } from '@/stores/session-store';
 import { BrandMark } from './brand-mark';
 import { SidebarNav } from './sidebar-nav';
 
 export function MobileNav() {
   const [open, setOpen] = useState(false);
-  const groups = visibleNavigation(null);
+  const groups = visibleNavigation(useSessionPermissions());
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>

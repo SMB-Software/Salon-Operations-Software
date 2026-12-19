@@ -12,6 +12,7 @@ import type { ApiErrorCode, ApiErrorResponse } from '@salon/shared';
 import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../context/request-context.js';
+import { ReasonedException } from '../errors/reasoned.exception.js';
 import { ValidationFailedException } from '../validation/validation.js';
 
 const STATUS_TO_CODE: Partial<Record<number, ApiErrorCode>> = {
@@ -81,6 +82,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
         code: 'VALIDATION_FAILED',
         message: exception.message,
         details: exception.details,
+      };
+    }
+    if (exception instanceof ReasonedException) {
+      const status = exception.getStatus();
+      return {
+        status,
+        code: STATUS_TO_CODE[status] ?? 'BAD_REQUEST',
+        message: exception.message,
+        details: { _reason: [exception.reason] },
       };
     }
     if (exception instanceof ThrottlerException) {

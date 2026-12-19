@@ -35,8 +35,10 @@ jobs:
       PGPASSWORD: postgres
       # Prisma CLI (migrate) — owner role
       MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/salon_test
-      # e2e: runtime role (RLS applies) + owner role for fixtures
+      # e2e: runtime role (RLS applies), system role (sign-in, onboarding,
+      # platform; BYPASSRLS) and owner role for fixtures
       TEST_DATABASE_URL: postgresql://salon_app:ci_app_password@localhost:5432/salon_test
+      TEST_SYSTEM_DATABASE_URL: postgresql://salon_system:ci_system_password@localhost:5432/salon_test
       TEST_MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/salon_test
 
     steps:
@@ -78,6 +80,12 @@ jobs:
       - name: Apply migrations
         run: pnpm db:deploy
 
+      - name: Enable system role login
+        # The migration creates salon_system without LOGIN (no password in SQL).
+        run: >
+          psql -h localhost -U postgres -d salon_test -v ON_ERROR_STOP=1 -c
+          "ALTER ROLE salon_system WITH LOGIN PASSWORD 'ci_system_password';"
+
       - name: Check for schema drift
         working-directory: apps/api
         run: |
@@ -87,7 +95,7 @@ jobs:
       - name: Seed reference data
         run: pnpm db:seed
 
-      - name: API e2e (including tenant isolation)
+      - name: API e2e (auth, onboarding, permissions, tenant isolation)
         run: pnpm test:e2e
 
       - name: Build

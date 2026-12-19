@@ -21,7 +21,12 @@ export class RequestContextMiddleware implements NestMiddleware {
     const requestId = incoming && SAFE_REQUEST_ID.test(incoming) ? incoming : randomUUID();
     res.setHeader(REQUEST_ID_HEADER, requestId);
     // Keep a reference: the finish event may fire outside the async context.
-    const store: RequestContextStore = { requestId };
+    const store: RequestContextStore = {
+      requestId,
+      // req.ip honours TRUST_PROXY (set behind a load balancer).
+      ip: req.ip,
+      userAgent: req.header('user-agent')?.slice(0, 255),
+    };
 
     const startedAt = process.hrtime.bigint();
     res.on('finish', () => {

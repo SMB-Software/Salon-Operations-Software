@@ -38,6 +38,13 @@ export const envSchema = z
      * (superuser or BYPASSRLS): `enforce` refuses to start, `warn` logs an error.
      */
     DATABASE_ROLE_CHECK: z.enum(['enforce', 'warn', 'off']).optional(),
+    /**
+     * System connection: the `salon_system` role (BYPASSRLS, not a superuser).
+     * Used only for cross-tenant work: sign-in, sessions, emailed tokens,
+     * onboarding and platform administration (docs/05-multi-tenancy-design.md).
+     */
+    DATABASE_SYSTEM_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    DATABASE_SYSTEM_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
 
     SWAGGER_ENABLED: booleanFromString.optional(),
 
@@ -46,6 +53,81 @@ export const envSchema = z
 
     THROTTLE_TTL_MS: z.coerce.number().int().positive().default(60_000),
     THROTTLE_LIMIT: z.coerce.number().int().positive().default(300),
+    /** Rate limiting on/off. Only e2e tests turn it off; production refuses false. */
+    THROTTLE_ENABLED: booleanFromString.default(true),
+
+    // --- Authentication (docs/08-authentication-authorization.md) -------------
+    /** HS256 key for access tokens. At least 32 characters of randomness. */
+    JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+    REFRESH_TOKEN_ABSOLUTE_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(90),
+    /**
+     * Seconds after a rotation during which the previous refresh token still
+     * yields an access token (two tabs refreshing at once). After it, reuse
+     * revokes the session.
+     */
+    REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().min(0).max(60).default(10),
+    /** `Secure` flag of the refresh cookie. Defaults to true in production. */
+    AUTH_COOKIE_SECURE: booleanFromString.optional(),
+    /** How long resolved sessions and permissions are cached per process (0 = off). */
+    AUTH_CACHE_TTL_MS: z.coerce.number().int().min(0).max(60_000).default(10_000),
+    /** Consecutive failed sign-ins before the progressive lockout starts. */
+    AUTH_LOCKOUT_THRESHOLD: z.coerce.number().int().min(3).max(20).default(5),
+    /** Allow self-service sign-up of new business owners. */
+    SIGNUP_ENABLED: booleanFromString.default(true),
+    /** Businesses one person may create (plan limits arrive in Phase 9). */
+    MAX_TENANTS_PER_USER: z.coerce.number().int().min(1).max(100).default(5),
+
+    // --- Email ---------------------------------------------------------------
+    /** Base URL of the web app; emailed links point here. */
+    WEB_APP_URL: z.url().default('http://localhost:3000'),
+    /** console: log messages (development only). smtp: send. memory: keep in memory (tests). */
+    MAIL_TRANSPORT: z.enum(['console', 'smtp', 'memory']).default('console'),
+    MAIL_FROM: z.string().min(3).default('Salon Platform <no-reply@salon.localhost>'),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+    SMTP_SECURE: booleanFromString.default(false),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASSWORD: z.string().optional(),
+
+    // --- Defaults for new tenants (pre-fill the onboarding form only) ---------
+    PLATFORM_DEFAULT_COUNTRY: z
+      .string()
+      .regex(/^[A-Z]{2}$/)
+      .default('LK'),
+    PLATFORM_DEFAULT_CURRENCY: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .default('LKR'),
+    PLATFORM_DEFAULT_TIMEZONE: z.string().min(1).default('Asia/Colombo'),
+    PLATFORM_DEFAULT_LOCALE: z.string().min(2).default('en-LK'),
+  })
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production' && env.MAIL_TRANSPORT !== 'smtp') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MAIL_TRANSPORT'],
+        message: 'must be "smtp" in production (console and memory expose tokens)',
+      });
+    }
+    if (env.NODE_ENV === 'production' && !env.THROTTLE_ENABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['THROTTLE_ENABLED'],
+        message: 'must be true in production',
+      });
+    }
+    if (env.MAIL_TRANSPORT === 'smtp' && !env.SMTP_HOST) {
+      ctx.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'is required for smtp' });
+    }
+    if (env.REFRESH_TOKEN_TTL_DAYS > env.REFRESH_TOKEN_ABSOLUTE_TTL_DAYS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['REFRESH_TOKEN_TTL_DAYS'],
+        message: 'must not exceed REFRESH_TOKEN_ABSOLUTE_TTL_DAYS',
+      });
+    }
   })
   .transform((env) => {
     const isProduction = env.NODE_ENV === 'production';
@@ -55,6 +137,7 @@ export const envSchema = z
       DATABASE_ROLE_CHECK: env.DATABASE_ROLE_CHECK ?? (isProduction ? 'enforce' : 'warn'),
       SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? !isProduction,
       LOG_FORMAT: env.LOG_FORMAT ?? (isProduction ? 'json' : 'pretty'),
+      AUTH_COOKIE_SECURE: env.AUTH_COOKIE_SECURE ?? isProduction,
     } as const;
   });
 

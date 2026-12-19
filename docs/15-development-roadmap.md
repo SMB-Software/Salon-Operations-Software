@@ -12,7 +12,7 @@ Cross-cutting definition of done for every module:
 
 ---
 
-## Phase 0: Architecture & foundation ✅ (this deliverable)
+## Phase 0: Architecture & foundation ✅
 
 **Objectives**: decisions, documentation, monorepo, foundations for both apps, the platform-core schema with RLS.
 
@@ -31,7 +31,7 @@ Cross-cutting definition of done for every module:
 
 ---
 
-## Phase 1: Core platform
+## Phase 1: Core platform ✅
 
 **Objectives**: real sign-in; tenant onboarding; branches, users, roles and settings management; audit trail.
 
@@ -45,6 +45,17 @@ Cross-cutting definition of done for every module:
 | API        | `/auth/*`, `/tenants/current`, `/branches`, `/users`, `/users/invitations`, `/roles`, `/permissions`, `/settings`, `/audit-logs`, `/platform/tenants`                                                                                                                                                                                                                                                                                                                                                                         |
 | Testing    | Auth e2e (rotation, reuse detection, lockout, enumeration-safe responses); permission matrix tests; isolation tests for all new tables; Playwright: sign in → switch tenant → invite member                                                                                                                                                                                                                                                                                                                                   |
 | Acceptance | An owner can sign up, onboard a business, add a branch, invite a receptionist limited to that branch, and the receptionist sees only what the role allows. A second tenant's data is never visible (automated). Last-owner protection holds. Every change appears in the audit log.                                                                                                                                                                                                                                           |
+
+**Phase 1 status**
+
+| Area     | Done                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database | Migration `20261219120000_phase1_core_platform`: auth sessions, verification tokens, audit log (append-only triggers), business and branch settings, all with RLS; `salon_system` role (`BYPASSRLS`, not a superuser) created by the Docker init script and `scripts/db` for hosted databases                                                                                                                                                                                                                                                       |
+| API      | Modules `auth`, `tenants`, `branches`, `users`, `access-control`, `audit`, `mail`, `platform`. Sign-up by emailed link, sign-in with lockout, rotating refresh cookie with reuse detection, switch business, invitations, email verification, password reset; private by default with `@Public`/`@Authenticated`/`@RequirePermissions`; anti-escalation and last-owner protection; keyset-paginated audit log; `THROTTLE_ENABLED` (must stay on in production); `pnpm --filter @salon/api platform:grant <email> SUPER_ADMIN\|PLATFORM_ADMIN\|none` |
+| Web      | In-memory session store with single-flight refresh, session-gated route groups, business and branch switchers, user menu, account page, onboarding wizard, Settings (business, branches, team, roles with permission matrix, audit log), platform tenants page; `next-intl` with `en-LK` catalogue and `si-LK`/`ta-LK` falling back to English; dialog, select, table, checkbox, tabs and form-field primitives                                                                                                                                     |
+| Tests    | API e2e: auth flows, core platform (onboarding → confinement → suspension), route access rules for every endpoint, tenant isolation for every new table; web unit and component tests; Playwright journey (sign up → onboard → branch → invite receptionist → switch business → receptionist sees one branch) against the API and Mailpit                                                                                                                                                                                                           |
+
+**Deferred**: Sinhala and Tamil translations (keys fall back to English), branch-level settings UI, a platform admin UI for granting platform roles (a CLI script for now).
 
 ---
 
@@ -128,13 +139,4 @@ Multi-branch consolidated operations (transfers, cross-branch clients), advanced
 
 ## Recommended next step
 
-Start **Phase 1** in this order. Each step is mergeable on its own:
-
-1. `audit` module + `audit_logs` (everything later writes to it).
-2. `SystemPrismaService` + `salon_system` role.
-3. `auth` sign-in / refresh / sign-out / `me` + global guards (the entire API becomes private by default).
-4. Web session store, route protection, token refresh; wire the login form.
-5. Tenant onboarding (tenant + branch + system roles + owner, in one transaction).
-6. Branches, users and invitations, roles and permissions UI.
-7. Business settings; i18n scaffolding.
-8. Platform tenant administration.
+Start **Phase 2** with customers (CRUD, phone-normalised search), then the service catalogue and staff profiles, then the availability engine and booking. Each new tenant table follows the Phase 1 pattern: a migration with RLS and grants, an isolation test, a permission in the shared catalogue, and audit entries for changes.

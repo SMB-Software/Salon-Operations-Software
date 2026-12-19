@@ -52,6 +52,30 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     });
     await owner.tenantMembership.create({ data: { tenantId: tenantA, userId: userA } });
 
+    // Phase 1 tables
+    await owner.businessSetting.createMany({
+      data: [{ tenantId: tenantA }, { tenantId: tenantB, invoicePrefix: 'BBB' }],
+    });
+    const branchB = await owner.branch.findFirstOrThrow({ where: { tenantId: tenantB } });
+    await owner.branchSetting.create({
+      data: { tenantId: tenantB, branchId: branchB.id, invoicePrefix: 'B1' },
+    });
+    await owner.auditLog.createMany({
+      data: [
+        { tenantId: tenantA, action: 'test.created', entityType: 'test' },
+        { tenantId: tenantB, action: 'test.created', entityType: 'test' },
+        { tenantId: null, action: 'test.platform-event', entityType: 'test' },
+      ],
+    });
+    await owner.authSession.create({
+      data: {
+        userId: userA,
+        refreshTokenHash: randomUUID().replaceAll('-', '').padEnd(64, '0'),
+        expiresAt: new Date(Date.now() + 60_000),
+        absoluteExpiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -64,6 +88,10 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
   afterAll(async () => {
     await closeApp?.();
     if (!owner) return;
+    // audit_logs rows stay: the table is append-only even for the owner role.
+    await owner.authSession.deleteMany({ where: { userId: userA } });
+    await owner.branchSetting.deleteMany({ where: { tenantId: { in: [tenantA, tenantB] } } });
+    await owner.businessSetting.deleteMany({ where: { tenantId: { in: [tenantA, tenantB] } } });
     await owner.tenantMembership.deleteMany({ where: { tenantId: { in: [tenantA, tenantB] } } });
     await owner.user.deleteMany({ where: { id: userA } });
     await owner.branch.deleteMany({ where: { tenantId: { in: [tenantA, tenantB] } } });
@@ -118,5 +146,67 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
         data: { tenantId: tenantA, userId: userA, branchId: branchB.id },
       }),
     ).rejects.toThrow();
+  });
+
+  describe('Phase 1 tables', () => {
+    it('scopes business and branch settings to the current tenant', async () => {
+      const seen = await app.withTenant(tenantA, async (tx) => ({
+        business: await tx.businessSetting.findMany({ select: { tenantId: true } }),
+        branch: await tx.branchSetting.count(),
+        updated: (
+          await tx.businessSetting.updateMany({
+            where: { tenantId: tenantB },
+            data: { invoicePrefix: 'HACK' },
+          })
+        ).count,
+      }));
+      expect(seen).toEqual({ business: [{ tenantId: tenantA }], branch: 0, updated: 0 });
+      expect(
+        (await owner.businessSetting.findUniqueOrThrow({ where: { tenantId: tenantB } }))
+          .invoicePrefix,
+      ).toBe('BBB');
+    });
+
+    it('shows only the tenant’s own audit entries (never platform events)', async () => {
+      const tenants = await app.withTenant(tenantA, (tx) =>
+        tx.auditLog.findMany({ where: { entityType: 'test' }, select: { tenantId: true } }),
+      );
+      expect(new Set(tenants.map((r) => r.tenantId))).toEqual(new Set([tenantA]));
+      expect(await app.auditLog.count()).toBe(0);
+    });
+
+    it('appends audit entries only for the current tenant, and never changes them', async () => {
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.auditLog.create({
+            data: { tenantId: tenantB, action: 'test.forged', entityType: 'test' },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.auditLog.create({
+            data: { tenantId: null, action: 'test.forged', entityType: 'test' },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.auditLog.updateMany({
+            where: { tenantId: tenantA },
+            data: { action: 'test.changed' },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantA, (tx) => tx.auditLog.deleteMany({ where: { tenantId: tenantA } })),
+      ).rejects.toThrow();
+    });
+
+    it('keeps sessions and emailed tokens out of reach of the app role', async () => {
+      await expect(app.authSession.count()).rejects.toThrow();
+      await expect(app.withTenant(tenantA, (tx) => tx.authSession.count())).rejects.toThrow();
+      await expect(app.withTenant(tenantA, (tx) => tx.verificationToken.count())).rejects.toThrow();
+    });
   });
 });

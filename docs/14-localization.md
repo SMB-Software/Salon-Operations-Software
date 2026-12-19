@@ -28,7 +28,8 @@ Phase 1 adds `PLATFORM_DEFAULT_COUNTRY`, `PLATFORM_DEFAULT_CURRENCY`, `PLATFORM_
 
 ### Implementation plan (Phase 1)
 
-- **Web**: `next-intl` with message catalogues `apps/web/messages/{en-LK,si-LK,ta-LK}.json`, namespaced by feature (`dashboard.kpi.todaysRevenue`). Locale comes from the user preference, then the tenant default. No locale in the URL: this is an authenticated app, not a public site.
+- **Web**: `next-intl` with message catalogues in `apps/web/src/i18n/messages/{en-LK,si-LK,ta-LK}.json`, namespaced by feature (`dashboard.kpi.todaysRevenue`). Locale comes from the user preference, then the tenant default. No locale in the URL: this is an authenticated app, not a public site. `LocaleProvider` sets it client-side from the session; missing keys fall back to `en-LK` (`i18n/messages.ts`).
+- **Status after Phase 1**: the shell (navigation, header, menus) and shared strings use the catalogue. Sinhala and Tamil catalogues are empty, so everything falls back to English. Feature screens (auth, settings, onboarding) still have English literals; moving them into the catalogue, and the lint rule below, come before the first Sinhala or Tamil translation.
 - **API**: errors return stable `code`s, and the UI translates them. Human-readable `message` stays in English for logs and developers. Customer-facing content the API generates (SMS, WhatsApp, email, invoice PDFs) uses templates per locale (Phase 3/8), chosen by the **customer's** language.
 - **Fonts**: load the Noto Sinhala or Tamil subsets only when that locale is active.
 - **Rule**: no user-facing string literals in components once i18n lands. A lint rule (`i18next/no-literal-string` or equivalent) is enabled for `features/**`.

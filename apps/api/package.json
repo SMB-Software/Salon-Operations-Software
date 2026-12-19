@@ -23,7 +23,8 @@
     "db:deploy": "prisma migrate deploy",
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "platform:grant": "tsx prisma/grant-platform-role.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.0",
@@ -33,12 +34,15 @@
     "@nestjs/swagger": "^12.0.0",
     "@nestjs/terminus": "^12.0.0",
     "@nestjs/throttler": "^6.0.0",
+    "@node-rs/argon2": "^2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@salon/shared": "workspace:*",
     "class-transformer": "^0.5.0",
     "class-validator": "^0.15.0",
     "helmet": "^8.0.0",
+    "jose": "^6.3.1",
+    "nodemailer": "^10.6.7",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.0.0",
     "zod": "^4.0.0"
@@ -50,6 +54,7 @@
     "@salon/config": "workspace:*",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.0.0",
     "@vitest/coverage-v8": "^4.0.0",
     "eslint": "^10.0.0",

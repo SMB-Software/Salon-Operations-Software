@@ -12,12 +12,15 @@ import {
   Receipt,
   Scissors,
   Settings,
+  ShieldCheck,
   UserRound,
   Users,
 } from 'lucide-react';
 
 export interface NavItem {
+  /** English title (en-LK source); the sidebar shows the `nav.<key>` message. */
   title: string;
+  key: string;
   href: string;
   icon: LucideIcon;
   /** Hidden when the user lacks this permission (Phase 1+). UI convenience only. */
@@ -28,43 +31,57 @@ export interface NavItem {
 
 export interface NavGroup {
   title: string;
+  key: string;
   items: NavItem[];
 }
 
 /** The phase whose modules are currently live. Bump as phases ship. */
-export const CURRENT_PHASE = 0;
+export const CURRENT_PHASE = 1;
 
 export const navigation: NavGroup[] = [
   {
     title: 'Overview',
-    items: [{ title: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, phase: 0 }],
+    key: 'overview',
+    items: [
+      { title: 'Dashboard', key: 'dashboard', href: '/dashboard', icon: LayoutDashboard, phase: 0 },
+    ],
   },
   {
     title: 'Front desk',
+    key: 'frontDesk',
     items: [
-      { title: 'Appointments', href: '/appointments', icon: CalendarDays, phase: 2 },
-      { title: 'Clients', href: '/customers', icon: UserRound, phase: 2 },
-      { title: 'Point of sale', href: '/pos', icon: CreditCard, phase: 3 },
+      {
+        title: 'Appointments',
+        key: 'appointments',
+        href: '/appointments',
+        icon: CalendarDays,
+        phase: 2,
+      },
+      { title: 'Clients', key: 'customers', href: '/customers', icon: UserRound, phase: 2 },
+      { title: 'Point of sale', key: 'pos', href: '/pos', icon: CreditCard, phase: 3 },
     ],
   },
   {
     title: 'Business',
+    key: 'business',
     items: [
-      { title: 'Services', href: '/services', icon: Scissors, phase: 2 },
-      { title: 'Staff', href: '/employees', icon: Users, phase: 2 },
-      { title: 'Commissions', href: '/commissions', icon: Percent, phase: 4 },
-      { title: 'Packages', href: '/packages', icon: Gift, phase: 5 },
-      { title: 'Inventory', href: '/inventory', icon: Boxes, phase: 6 },
-      { title: 'Expenses', href: '/expenses', icon: Receipt, phase: 7 },
-      { title: 'Reports', href: '/reports', icon: BarChart3, phase: 7 },
-      { title: 'Marketing', href: '/marketing', icon: Megaphone, phase: 8 },
+      { title: 'Services', key: 'services', href: '/services', icon: Scissors, phase: 2 },
+      { title: 'Staff', key: 'employees', href: '/employees', icon: Users, phase: 2 },
+      { title: 'Commissions', key: 'commissions', href: '/commissions', icon: Percent, phase: 4 },
+      { title: 'Packages', key: 'packages', href: '/packages', icon: Gift, phase: 5 },
+      { title: 'Inventory', key: 'inventory', href: '/inventory', icon: Boxes, phase: 6 },
+      { title: 'Expenses', key: 'expenses', href: '/expenses', icon: Receipt, phase: 7 },
+      { title: 'Reports', key: 'reports', href: '/reports', icon: BarChart3, phase: 7 },
+      { title: 'Marketing', key: 'marketing', href: '/marketing', icon: Megaphone, phase: 8 },
     ],
   },
   {
     title: 'Administration',
+    key: 'administration',
     items: [
       {
         title: 'Settings',
+        key: 'settings',
         href: '/settings',
         icon: Settings,
         permission: 'settings.view',
@@ -72,18 +89,33 @@ export const navigation: NavGroup[] = [
       },
     ],
   },
+  {
+    // Staff of the platform operator only (platform roles); hidden for everyone else.
+    title: 'Platform',
+    key: 'platform',
+    items: [
+      {
+        title: 'Businesses',
+        key: 'platformTenants',
+        href: '/platform/tenants',
+        icon: ShieldCheck,
+        permission: 'platform.tenants.view',
+        phase: 1,
+      },
+    ],
+  },
 ];
 
 /**
- * Filters navigation by permission. With no session yet (Phase 0) `permissions`
- * is null and every item is listed; unavailable modules are shown disabled.
+ * Filters navigation by permission (UI convenience; the API enforces access).
+ * `null` (session still loading) lists every item that needs no permission.
  */
 export function visibleNavigation(permissions: ReadonlySet<string> | null): NavGroup[] {
   return navigation
     .map((group) => ({
       ...group,
       items: group.items.filter(
-        (item) => !item.permission || permissions === null || permissions.has(item.permission),
+        (item) => !item.permission || (permissions !== null && permissions.has(item.permission)),
       ),
     }))
     .filter((group) => group.items.length > 0);

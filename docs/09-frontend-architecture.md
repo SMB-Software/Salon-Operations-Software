@@ -51,7 +51,7 @@ Rules:
 - `lib/api-client.ts` is a typed `fetch` wrapper. It prefixes `NEXT_PUBLIC_API_URL`, unwraps the `{ data, meta }` envelope and throws `ApiError` (`status`, `code`, `details`, `requestId`). Network failures become `code: 'NETWORK_ERROR'`.
 - TanStack Query defaults (`lib/query-client.ts`): `staleTime` 30 s, no refetch on focus, and retries only for network and 5xx errors. 4xx responses won't change on retry.
 - Query keys are arrays starting with the module: `['customers', 'list', params]`, `['customers', 'detail', id]`. Mutations invalidate the module's keys.
-- Phase 1 adds the bearer token to requests, and on a 401 does one silent `POST /auth/refresh` and retries once.
+- Requests carry the bearer token from the session store. On a 401 the client does one silent `POST /auth/refresh` and retries once. Concurrent 401s share a single refresh (and tabs share it through `navigator.locks`), because the refresh token rotates and a second use would look like reuse. A network error during refresh keeps the session instead of signing out.
 
 ## State
 

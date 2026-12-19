@@ -52,7 +52,7 @@ A resource from another tenant returns **404**, not 403.
 
 - Secrets only in environment variables, validated at boot (`env.schema.ts`). `.env*` files are git-ignored. Only `.env.example` files are committed, and they contain dev-only placeholder values.
 - The browser receives only `NEXT_PUBLIC_*` values, which are never secrets. **No Supabase keys of any kind reach the browser.** The `service_role` key isn't used by this system at all.
-- Database roles: `postgres` (migrations only, via CI), `salon_app` (runtime, RLS), `salon_system` (Phase 1, auth/onboarding only). Each environment has distinct passwords, rotated at least yearly and immediately when staff leave.
+- Database roles: `postgres` (migrations only, via CI), `salon_app` (runtime, RLS), `salon_system` (sign-in, invitations, onboarding and platform administration only). Each environment has distinct passwords, rotated at least yearly and immediately when staff leave.
 - Production secrets live in the hosting platform's secret store. Developers don't have production database credentials by default.
 
 ## Data protection (Sri Lanka PDPA No. 9 of 2022)

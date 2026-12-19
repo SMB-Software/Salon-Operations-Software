@@ -1,6 +1,7 @@
 import { type ArgumentsHost, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RequestContext } from '../context/request-context.js';
+import { businessRule } from '../errors/reasoned.exception.js';
 import { ValidationFailedException } from '../validation/validation.js';
 import { AllExceptionsFilter } from './all-exceptions.filter.js';
 
@@ -69,5 +70,15 @@ describe('AllExceptionsFilter', () => {
 
   it('keeps conflict messages', () => {
     expect(run(new ConflictException('Slug taken')).body.error.message).toBe('Slug taken');
+  });
+
+  it('exposes business-rule reasons for the UI', () => {
+    const { statusCode, body } = run(businessRule('LAST_OWNER', 'Keep at least one owner'));
+    expect(statusCode).toBe(422);
+    expect(body.error).toMatchObject({
+      code: 'UNPROCESSABLE',
+      message: 'Keep at least one owner',
+      details: { _reason: ['LAST_OWNER'] },
+    });
   });
 });

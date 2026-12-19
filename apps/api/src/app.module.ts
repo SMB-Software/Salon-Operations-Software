@@ -7,8 +7,15 @@ import { RequestContextMiddleware } from './common/middleware/request-context.mi
 import { AppConfigModule } from './config/config.module.js';
 import { AppConfigService } from './config/app-config.service.js';
 import { DatabaseModule } from './database/database.module.js';
+import { AccessControlModule } from './modules/access-control/access-control.module.js';
+import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { BranchesModule } from './modules/branches/branches.module.js';
 import { HealthModule } from './modules/health/health.module.js';
+import { MailModule } from './modules/mail/mail.module.js';
+import { PlatformModule } from './modules/platform/platform.module.js';
+import { TenantsModule } from './modules/tenants/tenants.module.js';
+import { UsersModule } from './modules/users/users.module.js';
 
 @Module({
   imports: [
@@ -17,13 +24,23 @@ import { HealthModule } from './modules/health/health.module.js';
     DatabaseModule,
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
-      useFactory: (config: AppConfigService) => [
-        { ttl: config.get('THROTTLE_TTL_MS'), limit: config.get('THROTTLE_LIMIT') },
-      ],
+      useFactory: (config: AppConfigService) => ({
+        throttlers: [{ ttl: config.get('THROTTLE_TTL_MS'), limit: config.get('THROTTLE_LIMIT') }],
+        skipIf: () => !config.get('THROTTLE_ENABLED'),
+      }),
     }),
+
+    // Cross-cutting (global providers)
+    AuditModule,
+    MailModule,
 
     // Feature modules (docs/10-backend-architecture.md lists the planned modules)
     AuthModule,
+    AccessControlModule,
+    TenantsModule,
+    BranchesModule,
+    UsersModule,
+    PlatformModule,
     HealthModule,
   ],
   providers: [

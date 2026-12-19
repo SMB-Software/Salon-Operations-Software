@@ -63,7 +63,16 @@ describe('HTTP foundation (e2e)', () => {
     const res = await request(app.getHttpServer()).get('/api/docs-json').expect(200);
     expect(res.body.openapi).toMatch(/^3\./);
     expect(Object.keys(res.body.paths)).toEqual(
-      expect.arrayContaining(['/api/v1/health', '/api/v1/health/ready']),
+      expect.arrayContaining([
+        '/api/v1/health',
+        '/api/v1/health/ready',
+        '/api/v1/auth/sign-in',
+        '/api/v1/tenants',
+        '/api/v1/branches',
+        '/api/v1/users/invitations',
+        '/api/v1/audit-logs',
+        '/api/v1/platform/tenants',
+      ]),
     );
   });
 

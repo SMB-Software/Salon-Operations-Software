@@ -1,5 +1,5 @@
 // =============================================================================
-// Salon platform — Prisma schema (Phase 0 foundation)
+// Salon platform — Prisma schema (Phase 0 foundation + Phase 1 core platform)
 //
 // Conventions (docs/06-database-design.md):
 //  * Models are PascalCase and map to snake_case plural tables; fields are
@@ -13,7 +13,8 @@
 //  * Row-level security policies, CHECK constraints and grants that Prisma cannot
 //    express live in the migration SQL (prisma/migrations/*). Keep them in step.
 //
-// Only the platform-core entities exist in Phase 0. Business modules (customers,
+// Platform core (Phase 0) plus auth sessions, verification tokens, audit log and
+// settings (Phase 1). Business modules (customers,
 // appointments, POS, ...) add their models in their own phase.
 // =============================================================================
 
@@ -83,36 +84,98 @@ enum PermissionScope {
   @@map("permission_scope")
 }
 
+/// What a single-use emailed token proves or allows.
+enum VerificationPurpose {
+  /// Self-service sign-up: proves the email and lets the person set a password.
+  SIGN_UP
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  /// Invitation to join a tenant (tenant_id is set).
+  INVITATION
+
+  @@map("verification_purpose")
+}
+
+enum TimeFormat {
+  H12
+  H24
+
+  @@map("time_format")
+}
+
 // -----------------------------------------------------------------------------
 // Tenancy
 // -----------------------------------------------------------------------------
 
 /// An independent business using the platform. Root of all tenant-owned data.
 model Tenant {
-  id            String       @id @default(uuid(7)) @db.Uuid
-  name          String       @db.VarChar(150)
+  id              String       @id @default(uuid(7)) @db.Uuid
+  name            String       @db.VarChar(150)
   /// URL-safe unique handle (future subdomain / booking page). Lowercase.
-  slug          String       @unique @db.VarChar(63)
-  legalName     String?      @map("legal_name") @db.VarChar(200)
-  status        TenantStatus @default(ACTIVE)
+  slug            String       @unique @db.VarChar(63)
+  legalName       String?      @map("legal_name") @db.VarChar(200)
+  status          TenantStatus @default(ACTIVE)
   /// ISO 3166-1 alpha-2, e.g. "LK". Defaults come from app config, not the DB.
-  countryCode   String       @map("country_code") @db.Char(2)
+  countryCode     String       @map("country_code") @db.Char(2)
   /// ISO 4217, e.g. "LKR".
-  currencyCode  String       @map("currency_code") @db.Char(3)
+  currencyCode    String       @map("currency_code") @db.Char(3)
   /// IANA timezone, e.g. "Asia/Colombo".
-  timezone      String       @db.VarChar(64)
+  timezone        String       @db.VarChar(64)
   /// BCP 47 language tag, e.g. "en-LK", "si-LK", "ta-LK".
-  defaultLocale String       @map("default_locale") @db.VarChar(16)
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt     DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  defaultLocale   String       @map("default_locale") @db.VarChar(16)
+  /// Why the tenant was last suspended or closed (platform staff, shown internally only).
+  statusReason    String?      @map("status_reason") @db.VarChar(255)
+  statusChangedAt DateTime?    @map("status_changed_at") @db.Timestamptz(6)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
   branches    Branch[]
   memberships TenantMembership[]
   roles       Role[]
+  settings    BusinessSetting?
 
   @@index([status])
   @@map("tenants")
+}
+
+/// Business-wide settings, 1:1 with the tenant. Typed columns, not key/value
+/// rows (docs/06-database-design.md). Created together with the tenant.
+model BusinessSetting {
+  tenantId              String      @id @map("tenant_id") @db.Uuid
+  /// Public contact details printed on invoices and receipts.
+  email                 String?     @db.VarChar(254)
+  phone                 String?     @db.VarChar(20)
+  website               String?     @db.VarChar(200)
+  addressLine1          String?     @map("address_line1") @db.VarChar(200)
+  addressLine2          String?     @map("address_line2") @db.VarChar(200)
+  city                  String?     @db.VarChar(100)
+  region                String?     @db.VarChar(100)
+  postalCode            String?     @map("postal_code") @db.VarChar(20)
+  /// Business registration number (e.g. Sri Lanka "PV 12345").
+  registrationNumber    String?     @map("registration_number") @db.VarChar(50)
+  /// Tax (VAT / SSCL) registration number, printed on tax invoices.
+  taxRegistrationNumber String?     @map("tax_registration_number") @db.VarChar(50)
+  /// Prefix of document numbers, e.g. "INV". Branch settings may override it.
+  invoicePrefix         String      @default("INV") @map("invoice_prefix") @db.VarChar(10)
+  invoiceFooter         String?     @map("invoice_footer") @db.VarChar(500)
+  /// Service charge as a percentage (10.0000 = 10%). Null = no service charge.
+  serviceChargeRate     Decimal?    @map("service_charge_rate") @db.Decimal(7, 4)
+  /// Whether catalogue prices already include tax (Phase 3 pricing engine).
+  pricesIncludeTax      Boolean     @default(false) @map("prices_include_tax")
+  /// Brand colour as #RRGGBB, used on receipts and the booking page.
+  brandColor            String?     @map("brand_color") @db.Char(7)
+  /// Null = derive from the locale.
+  timeFormat            TimeFormat? @map("time_format")
+  /// ISO weekday the calendar week starts on: 1 = Monday ... 7 = Sunday.
+  weekStartsOn          Int         @default(1) @map("week_starts_on") @db.SmallInt
+  updatedById           String?     @map("updated_by_id") @db.Uuid
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("business_settings")
 }
 
 /// A physical location of a tenant. Most operational records belong to a branch.
@@ -141,11 +204,30 @@ model Branch {
 
   tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   memberBranches MembershipBranch[]
+  settings       BranchSetting?
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
   @@index([tenantId, status])
   @@map("branches")
+}
+
+/// Per-branch overrides of business settings. Null columns inherit the
+/// business-wide value.
+model BranchSetting {
+  tenantId          String   @map("tenant_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  invoicePrefix     String?  @map("invoice_prefix") @db.VarChar(10)
+  invoiceFooter     String?  @map("invoice_footer") @db.VarChar(500)
+  serviceChargeRate Decimal? @map("service_charge_rate") @db.Decimal(7, 4)
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, branchId])
+  @@map("branch_settings")
 }
 
 // -----------------------------------------------------------------------------
@@ -155,28 +237,120 @@ model Branch {
 /// A person who can sign in. Global identity: one user may belong to many
 /// tenants through TenantMembership. Not tenant-owned.
 model User {
-  id              String        @id @default(uuid(7)) @db.Uuid
+  id                String        @id @default(uuid(7)) @db.Uuid
   /// Stored lowercase (enforced by a CHECK constraint). Globally unique.
-  email           String        @unique @db.VarChar(254)
+  email             String        @unique @db.VarChar(254)
   /// argon2id hash. Null until an invited user sets a password.
-  passwordHash    String?       @map("password_hash") @db.VarChar(255)
-  fullName        String        @map("full_name") @db.VarChar(150)
-  phone           String?       @db.VarChar(20)
-  status          UserStatus    @default(INVITED)
+  passwordHash      String?       @map("password_hash") @db.VarChar(255)
+  fullName          String        @map("full_name") @db.VarChar(150)
+  phone             String?       @db.VarChar(20)
+  status            UserStatus    @default(INVITED)
   /// Null for everyone except platform staff.
-  platformRole    PlatformRole? @map("platform_role")
-  preferredLocale String?       @map("preferred_locale") @db.VarChar(16)
-  emailVerifiedAt DateTime?     @map("email_verified_at") @db.Timestamptz(6)
-  lastLoginAt     DateTime?     @map("last_login_at") @db.Timestamptz(6)
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt       DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  platformRole      PlatformRole? @map("platform_role")
+  preferredLocale   String?       @map("preferred_locale") @db.VarChar(16)
+  emailVerifiedAt   DateTime?     @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt       DateTime?     @map("last_login_at") @db.Timestamptz(6)
+  /// Consecutive failed sign-ins; reset on success. Drives the progressive lockout.
+  failedSignInCount Int           @default(0) @map("failed_sign_in_count")
+  /// Sign-in is refused (with the generic error) until this time.
+  lockedUntil       DateTime?     @map("locked_until") @db.Timestamptz(6)
+  passwordChangedAt DateTime?     @map("password_changed_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime?     @map("deleted_at") @db.Timestamptz(6)
 
   memberships         TenantMembership[]
-  roleAssignmentsMade UserRole[]         @relation("UserRoleAssignedBy")
+  roleAssignmentsMade UserRole[]          @relation("UserRoleAssignedBy")
+  sessions            AuthSession[]
+  verificationTokens  VerificationToken[]
 
   @@index([platformRole])
   @@map("users")
+}
+
+/// A signed-in device. Holds the hash of the current refresh token; each
+/// refresh rotates it. Presenting the previous token again after the grace
+/// window means it was stolen, and the whole session is revoked.
+/// Not tenant-owned: read and written only through the system client.
+model AuthSession {
+  /// The `sid` claim of access tokens.
+  id                String    @id @default(uuid(7)) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  /// Tenant selected in this session (the `tid` claim). Null until one is chosen.
+  activeTenantId    String?   @map("active_tenant_id") @db.Uuid
+  /// SHA-256 (hex) of the current refresh token.
+  refreshTokenHash  String    @unique @map("refresh_token_hash") @db.Char(64)
+  /// SHA-256 (hex) of the token it replaced, kept for reuse detection.
+  previousTokenHash String?   @unique @map("previous_token_hash") @db.Char(64)
+  rotatedAt         DateTime? @map("rotated_at") @db.Timestamptz(6)
+  /// Sliding expiry, extended on every refresh up to absoluteExpiresAt.
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(6)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.Timestamptz(6)
+  lastUsedAt        DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
+  /// SIGN_OUT, SIGN_OUT_ALL, TOKEN_REUSE, PASSWORD_RESET, PASSWORD_CHANGED, USER_DISABLED
+  revokedReason     String?   @map("revoked_reason") @db.VarChar(32)
+  ipAddress         String?   @map("ip_address") @db.VarChar(45)
+  userAgent         String?   @map("user_agent") @db.VarChar(255)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("auth_sessions")
+}
+
+/// Single-use emailed token (sign-up, email verification, password reset,
+/// invitation). Only its SHA-256 hash is stored. System client only.
+model VerificationToken {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  purpose     VerificationPurpose
+  /// Set for invitations: the tenant the user is invited to.
+  tenantId    String?             @map("tenant_id") @db.Uuid
+  tokenHash   String              @unique @map("token_hash") @db.Char(64)
+  expiresAt   DateTime            @map("expires_at") @db.Timestamptz(6)
+  consumedAt  DateTime?           @map("consumed_at") @db.Timestamptz(6)
+  createdById String?             @map("created_by_id") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
+  @@map("verification_tokens")
+}
+
+// -----------------------------------------------------------------------------
+// Audit
+// -----------------------------------------------------------------------------
+
+/// Append-only record of sensitive actions. UPDATE and DELETE are blocked by a
+/// trigger for every role. No foreign keys on purpose: entries outlive the rows
+/// they describe. Platform-level entries have no tenant.
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  /// Snapshot of the actor at the time (users may later leave the tenant).
+  actorName   String?  @map("actor_name") @db.VarChar(150)
+  actorEmail  String?  @map("actor_email") @db.VarChar(254)
+  /// `<entity>.<verb>`, e.g. "branch.created", "member.roles-changed".
+  action      String   @db.VarChar(100)
+  entityType  String   @map("entity_type") @db.VarChar(50)
+  entityId    String?  @map("entity_id") @db.VarChar(64)
+  /// Changed fields only, secrets redacted.
+  before      Json?
+  after       Json?
+  metadata    Json?
+  requestId   String?  @map("request_id") @db.VarChar(128)
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  userAgent   String?  @map("user_agent") @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, entityType, entityId])
+  @@index([actorUserId])
+  @@map("audit_logs")
 }
 
 /// A user's membership in a tenant. All tenant-level access hangs off this row:

@@ -1,90 +1,73 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Info, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import Link from 'next/link';
 import { useForm } from 'react-hook-form';
+import { FormAlert } from '@/components/shared/form-alert';
+import { FormField } from '@/components/shared/form-field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { ApiError } from '@/lib/api-client';
+import { errorMessage } from '@/lib/form-errors';
+import { useSignIn } from '../api/use-auth';
 import { loginSchema, type LoginValues } from '../schemas/login-schema';
 
 /**
- * Sign-in form: UI and validation only in Phase 0. The API sign-in endpoint is
- * built in Phase 1; until then submitting shows that explicitly instead of
- * pretending to sign the user in.
+ * Email + password sign-in. On success the session store is updated and
+ * RedirectWhenSignedIn (on the page) navigates; this form doesn't.
  */
 export function LoginForm() {
-  const [notice, setNotice] = useState<string | null>(null);
+  const signIn = useSignIn();
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors },
   } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { email: '', password: '' },
   });
 
-  const onSubmit = handleSubmit(async () => {
-    // Phase 1: await signIn(values) → store session → router.replace('/dashboard')
-    setNotice('Sign-in is not available yet. It is delivered in Phase 1 of the roadmap.');
-  });
+  const onSubmit = handleSubmit((values) => signIn.mutate(values));
+  const failure =
+    signIn.error instanceof ApiError && signIn.error.status === 429
+      ? 'Too many attempts. Please wait a minute and try again.'
+      : signIn.error
+        ? errorMessage(signIn.error)
+        : null;
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-5">
-      <div className="space-y-2">
-        <Label htmlFor="email">Email</Label>
+      <FormField id="email" label="Email" error={errors.email?.message}>
         <Input
-          id="email"
           type="email"
           autoComplete="email"
           inputMode="email"
           placeholder="you@yoursalon.lk"
-          aria-invalid={Boolean(errors.email)}
-          aria-describedby={errors.email ? 'email-error' : undefined}
           {...register('email')}
         />
-        {errors.email && (
-          <p id="email-error" className="text-sm text-destructive">
-            {errors.email.message}
-          </p>
-        )}
-      </div>
+      </FormField>
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label htmlFor="password">Password</Label>
-          <span className="text-xs text-muted-foreground" title="Available in Phase 1">
+      <FormField
+        id="password"
+        label="Password"
+        error={errors.password?.message}
+        aside={
+          <Link
+            href="/forgot-password"
+            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
             Forgot password?
-          </span>
-        </div>
-        <Input
-          id="password"
-          type="password"
-          autoComplete="current-password"
-          aria-invalid={Boolean(errors.password)}
-          aria-describedby={errors.password ? 'password-error' : undefined}
-          {...register('password')}
-        />
-        {errors.password && (
-          <p id="password-error" className="text-sm text-destructive">
-            {errors.password.message}
-          </p>
-        )}
-      </div>
+          </Link>
+        }
+      >
+        <Input type="password" autoComplete="current-password" {...register('password')} />
+      </FormField>
 
-      {notice && (
-        <p
-          role="status"
-          className="flex items-start gap-2 rounded-md border border-info/30 bg-info/8 px-3 py-2.5 text-sm text-info"
-        >
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          {notice}
-        </p>
-      )}
+      {failure && <FormAlert>{failure}</FormAlert>}
 
-      <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
-        {isSubmitting && <Loader2 className="animate-spin" aria-hidden />}
+      <Button type="submit" className="w-full" size="lg" disabled={signIn.isPending}>
+        {signIn.isPending && <Loader2 className="animate-spin" aria-hidden />}
         Sign in
       </Button>
     </form>

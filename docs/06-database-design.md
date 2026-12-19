@@ -43,7 +43,7 @@ Migration `20261219000000_init_platform_core`.
 - **Platform roles are a column, not rows.** Super Admin and Platform Admin are two fixed internal roles, stored as `users.platform_role` with permissions defined in code (`PLATFORM_ROLE_PERMISSIONS`). Keeping them out of `roles` means `tenant_id` is never NULL in any RBAC table. That keeps uniqueness constraints, composite FKs and RLS policies simple and exact. See ADR-006.
 - **Branch access per membership, not per role assignment.** A member has one set of roles and one set of accessible branches. "Manager at A, receptionist at B" isn't supported in v1, which is uncommon for salons; it can be added later by moving `branch_id` onto `user_roles`.
 - **Permissions are code, roles are data.** A permission only means something if code checks it, so the catalog lives in code and is seeded. Tenants compose roles from it.
-- **Not yet created** (deliberately): sessions/refresh tokens, audit log, business settings, verification tokens. All arrive in Phase 1 with the code that uses them.
+- **Phase 1 tables**: `auth_sessions` (hashed rotating refresh tokens, per device), `verification_tokens` (hashed, single-use: email verification, password reset, sign-up, invitation), `audit_logs` (append-only: UPDATE and DELETE are blocked by triggers), `business_settings` and `branch_settings`. Migration `20261219120000_phase1_core_platform`. Sessions and tokens are not tenant-scoped and are reachable only through `salon_system`.
 
 ### Indexes (Phase 0)
 

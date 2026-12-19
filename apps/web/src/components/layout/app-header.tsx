@@ -1,12 +1,13 @@
 'use client';
 
-import { Bell, LogIn, PanelLeft } from 'lucide-react';
-import Link from 'next/link';
+import { Bell, PanelLeft } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { useUiStore } from '@/stores/ui-store';
 import { MobileNav } from './mobile-nav';
 
-export function AppHeader() {
+export function AppHeader({ start, end }: { start?: React.ReactNode; end?: React.ReactNode }) {
+  const t = useTranslations('shell');
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
 
   return (
@@ -17,24 +18,17 @@ export function AppHeader() {
         size="icon-sm"
         className="hidden lg:inline-flex"
         onClick={toggleSidebar}
-        aria-label="Toggle sidebar"
+        aria-label={t('toggleSidebar')}
       >
         <PanelLeft />
       </Button>
 
-      {/* Phase 1: business & branch switcher (from the session) goes here. */}
-      <div className="flex-1" />
+      <div className="flex min-w-0 flex-1 items-center gap-2">{start}</div>
 
-      <Button variant="ghost" size="icon-sm" aria-label="Notifications (coming soon)" disabled>
+      <Button variant="ghost" size="icon-sm" aria-label={t('notifications')} disabled>
         <Bell />
       </Button>
-      {/* Phase 1: user menu (profile, switch business, sign out) replaces this link. */}
-      <Button variant="outline" size="sm" asChild>
-        <Link href="/login">
-          <LogIn />
-          Sign in
-        </Link>
-      </Button>
+      {end}
     </header>
   );
 }

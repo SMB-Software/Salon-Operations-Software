@@ -1,6 +1,9 @@
 # Local development database. Apps run on the host (pnpm dev) for fast reloads.
 #   pnpm docker:up     start PostgreSQL 17 on localhost:5432
 #   pnpm docker:down   stop it (data is kept in the salon-pgdata volume)
+#   docker compose --profile mail up -d
+#                      also start Mailpit: catches the API's emails (SMTP :1025),
+#                      inbox at http://localhost:8025. Used by the web e2e journey.
 # Values come from the root .env (copy .env.example); defaults below are dev-only.
 name: salon-platform
 
@@ -14,8 +17,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-salon}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      # Read by the init script to create the restricted runtime role.
+      # Read by the init script to create the runtime roles.
       SALON_APP_PASSWORD: ${SALON_APP_PASSWORD:-salon_app_dev_password}
+      SALON_SYSTEM_PASSWORD: ${SALON_SYSTEM_PASSWORD:-salon_system_dev_password}
     volumes:
       - salon-pgdata:/var/lib/postgresql/data
       - ./infrastructure/docker/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -24,6 +28,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    profiles: ['mail']
+    restart: unless-stopped
+    ports:
+      - '1025:1025' # SMTP
+      - '8025:8025' # web UI and HTTP API
 
 volumes:
   salon-pgdata:
