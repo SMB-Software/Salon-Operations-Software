@@ -1,0 +1,83 @@
+# 13 — Security Guidelines
+
+Target: OWASP ASVS Level 2. These rules are mandatory for every change. "Implemented" means the control exists in code today.
+
+## Tenant isolation
+
+See [05-multi-tenancy-design.md](05-multi-tenancy-design.md). Never:
+
+- accept a tenant id from a client,
+- query tenant-owned tables outside `withTenant` / `withCurrentTenant`,
+- connect the API as a role that bypasses RLS. The boot check refuses this in production (**implemented**),
+- add a tenant-owned table without RLS, a `tenant_isolation` policy and a narrow `GRANT`.
+
+A resource from another tenant returns **404**, not 403.
+
+## Authentication and sessions (Phase 1)
+
+| Control             | Rule                                                                                                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Password storage    | argon2id (m=19 MiB, t=2, p=1). Never log or return hashes.                                                                                                                       |
+| Password policy     | ≥ 10 characters, blocked if in a common-password list, no forced rotation.                                                                                                       |
+| Brute force         | Per-IP and per-account throttling on sign-in and reset; progressive delay after 5 failures; generic error messages.                                                              |
+| Tokens              | Access JWT 15 min in memory; refresh token opaque, hashed at rest, `HttpOnly; Secure; SameSite=Strict`, rotated with reuse detection ([08](08-authentication-authorization.md)). |
+| Account enumeration | Sign-in, forgot-password and invite responses don't reveal whether an email exists.                                                                                              |
+| Session revocation  | Sign out everywhere; password reset and role changes revoke sessions.                                                                                                            |
+| Email links         | Single-use, hashed, short expiry (reset 30 min, verify 24 h, invite 72 h).                                                                                                       |
+
+## Authorization
+
+- Global deny-by-default auth guard (Phase 1). `@Public()` is an explicit, reviewed exception.
+- `@RequirePermissions()` on every non-public handler. Code review rejects handlers without it.
+- Services check record-level rules: branch access, ownership, and business invariants.
+- Platform staff have no standing access to tenant data (support sessions only).
+
+## Input and output
+
+| Threat                       | Control                                                                                                                                                        | Status                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Malformed / unexpected input | Global `ValidationPipe` with whitelist + `forbidNonWhitelisted` + transform                                                                                    | Implemented                       |
+| SQL injection                | Prisma query builder; raw SQL only through tagged templates (`$queryRaw\`…${value}\``), never `$queryRawUnsafe` with input. Sort fields come from allow-lists. | Implemented (convention + review) |
+| XSS                          | React escapes output. `dangerouslySetInnerHTML` is banned unless content is sanitised server-side. API responses are JSON only.                                | By design                         |
+| Security headers             | `helmet()` (CSP for API responses, `nosniff`, frame denial, HSTS behind TLS), `x-powered-by` disabled                                                          | Implemented                       |
+| CORS                         | Explicit allow-list from `CORS_ORIGINS`; credentials allowed only for those origins                                                                            | Implemented                       |
+| CSRF                         | Bearer tokens for API calls; refresh cookie `SameSite=Strict` + `Origin` check                                                                                 | Phase 1                           |
+| Rate limiting                | `@nestjs/throttler` global, per IP (`TRUST_PROXY` behind a load balancer)                                                                                      | Implemented                       |
+| Error leakage                | Unknown errors → generic 500 with request id; details only in logs. Health checks don't expose hostnames.                                                      | Implemented                       |
+| Header injection in logs     | Incoming `x-request-id` accepted only if it matches `[A-Za-z0-9._-]{8,128}`                                                                                    | Implemented                       |
+| File uploads (Phase 2+)      | Size and type limits, content sniffing, private buckets, signed URLs with short TTL, no user-controlled paths                                                  | Planned                           |
+| Mass assignment              | Separate Create/Update DTOs; never spread a request body into Prisma                                                                                           | Convention                        |
+
+## Secrets and configuration
+
+- Secrets only in environment variables, validated at boot (`env.schema.ts`). `.env*` files are git-ignored. Only `.env.example` files are committed, and they contain dev-only placeholder values.
+- The browser receives only `NEXT_PUBLIC_*` values, which are never secrets. **No Supabase keys of any kind reach the browser.** The `service_role` key isn't used by this system at all.
+- Database roles: `postgres` (migrations only, via CI), `salon_app` (runtime, RLS), `salon_system` (Phase 1, auth/onboarding only). Each environment has distinct passwords, rotated at least yearly and immediately when staff leave.
+- Production secrets live in the hosting platform's secret store. Developers don't have production database credentials by default.
+
+## Data protection (Sri Lanka PDPA No. 9 of 2022)
+
+- **Minimise**: collect only what a module needs. Allergy and treatment notes are sensitive: restrict them by permission.
+- **Consent**: marketing consent per channel, with timestamp and source (Phase 2). Transactional messages are separate from marketing.
+- **Rights**: export a customer's data and erase or anonymise on request (Phase 7). Financial records keep the minimum legally required fields.
+- **Logs**: no personal data, tokens, passwords or request bodies. Identify subjects by id.
+- **Breach response**: audit log and request ids let us scope incidents quickly. Document the notification procedure before production launch.
+
+## Audit logging (Phase 1)
+
+Append-only `audit_logs`: actor, tenant, action, entity type and id, before/after JSON (with secrets redacted), request id, IP, user agent, timestamp. `salon_app` gets `INSERT, SELECT` only, never `UPDATE` or `DELETE`. Logged events include role and permission changes, membership changes, settings changes, price changes, voids and refunds, stock adjustments, exports, and support-session access.
+
+## Dependencies and supply chain
+
+- pnpm `minimumReleaseAge: 1440` (versions must be at least 24 h old) and an explicit `onlyBuiltDependencies` allow-list for install scripts (**implemented**). `@scarf/scarf` (telemetry) is deliberately not allowed to run.
+- Lockfile committed; CI installs with `--frozen-lockfile`.
+- Dependabot (or Renovate) weekly, grouped by framework; `pnpm audit` in CI (non-blocking at first, then blocking for high/critical).
+
+## Secure development checklist (per PR)
+
+- [ ] New endpoint has `@RequirePermissions` (or a justified `@Public`).
+- [ ] Tenant data accessed via `withTenant` / `withCurrentTenant` only.
+- [ ] New table has RLS, a policy, a narrow GRANT, and is added to the isolation test.
+- [ ] DTOs validate every field; responses are mapped DTOs.
+- [ ] No secrets, personal data or tokens in logs or error messages.
+- [ ] Sensitive actions write an audit log entry.

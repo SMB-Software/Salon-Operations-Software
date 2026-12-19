@@ -1,0 +1,82 @@
+# 17 — Deployment Strategy
+
+Nothing has been deployed in Phase 0. This is the plan the code is shaped for.
+
+## Environments
+
+| Env        | Purpose                         | Database                                                                   | Deploys                             |
+| ---------- | ------------------------------- | -------------------------------------------------------------------------- | ----------------------------------- |
+| local      | development                     | Docker `postgres:17-alpine`                                                | developer machine                   |
+| ci         | automated tests                 | Postgres service container, throwaway                                      | every push                          |
+| staging    | pre-release verification, demos | separate Supabase project                                                  | automatically from `main`           |
+| production | customers                       | Supabase project (Singapore region `ap-southeast-1`, closest to Sri Lanka) | manual approval of a tagged release |
+
+Production and staging never share databases, secrets or storage buckets.
+
+## Hosting (recommended)
+
+| Component     | Recommendation                                                                   | Why                                                                                          |
+| ------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Web (Next.js) | Vercel, or a Node container on the same platform as the API                      | First-class Next 16 support; static shell on a CDN                                           |
+| API (NestJS)  | Container (Render, Railway, Fly.io, AWS App Runner / ECS) in Singapore           | Long-lived Node process; horizontal scaling                                                  |
+| Database      | Supabase Postgres 17 (Pro plan for daily backups, then the PITR add-on)          | Managed, pooled, regional                                                                    |
+| Files         | Supabase Storage, private buckets (Phase 2+)                                     | Same project, signed URLs from the API                                                       |
+| Domains       | `app.<domain>` (web) and `api.<domain>` (API) on the **same registrable domain** | Required for the `SameSite=Strict` refresh cookie ([08](08-authentication-authorization.md)) |
+
+The API Dockerfile is added in Phase 1, together with the first staging deploy.
+
+## Configuration per environment
+
+API variables (validated at boot by [env.schema.ts](../apps/api/src/config/env.schema.ts); full list with comments in [apps/api/.env.example](../apps/api/.env.example)):
+
+| Variable                 | Production value                                                          |
+| ------------------------ | ------------------------------------------------------------------------- |
+| `NODE_ENV`               | `production` (turns on: Swagger off, JSON logs, RLS role check `enforce`) |
+| `PORT`                   | platform-provided                                                         |
+| `CORS_ORIGINS`           | `https://app.<domain>`                                                    |
+| `TRUST_PROXY`            | `true` behind the platform's load balancer                                |
+| `DATABASE_URL`           | Supavisor **transaction** pooler (6543) as `salon_app.<project-ref>`      |
+| `DATABASE_POOL_MAX`      | ~5–10 per instance (stay under the pooler limit × instances)              |
+| `MIGRATION_DATABASE_URL` | CI/CD only: direct or session-pooler connection as `postgres`             |
+| `LOG_LEVEL`              | `log`                                                                     |
+
+Web: `NEXT_PUBLIC_API_URL=https://api.<domain>/api/v1`, `NEXT_PUBLIC_APP_NAME`.
+
+## Database setup for a new Supabase project (one-time)
+
+1. Create the project; note the direct and pooler connection strings.
+2. In **Settings → API**, disable the Data API, or at least make sure `public` isn't exposed. The app doesn't use it, and the migration revokes `anon` / `authenticated` grants anyway.
+3. Run `prisma migrate deploy` with `MIGRATION_DATABASE_URL` (from CI). This creates tables, RLS policies and the `salon_app` role (NOLOGIN).
+4. Run [scripts/db/enable-app-role-login.sql](../scripts/db/enable-app-role-login.sql) in the SQL editor with a generated password. Store it in the API's secret store as part of `DATABASE_URL`.
+5. Run `prisma db seed` (permission catalog).
+6. Start the API. With `NODE_ENV=production` it refuses to start if `DATABASE_URL` can bypass RLS.
+
+## Migrations
+
+- Created locally with `pnpm db:migrate` (`prisma migrate dev`), reviewed in the PR like code. Hand-written SQL (RLS, grants, CHECKs, triggers) goes in the same file, under the generated part.
+- Applied **only** by the pipeline with `prisma migrate deploy`, before the new API version receives traffic.
+- **Expand → migrate → contract** for breaking changes: add new columns/tables (compatible with the running version), deploy code that uses them, backfill, and drop the old ones in a later release. Never rename or drop in the same release that stops using something.
+- Nobody runs migrations against production by hand. `prisma migrate dev`, `db push` and `migrate reset` are never pointed at staging or production.
+
+## Release pipeline (Phase 1)
+
+```
+PR → CI (lint, types, tests, e2e with RLS, builds) → merge to main
+   → build API image + web build → migrate staging → deploy staging → smoke tests
+   → tag vX.Y.Z → approval → migrate production → deploy API (rolling) → deploy web → smoke tests
+```
+
+Health probes: liveness `GET /api/v1/health`, readiness `GET /api/v1/health/ready` (the instance takes traffic only when the database is reachable).
+
+## Observability
+
+- Structured JSON logs to stdout, collected by the hosting platform, then forwarded to a log service (e.g. Better Stack or Grafana Loki) in Phase 1.
+- Every log line and error response carries `requestId`. Support asks users for the reference shown in the UI.
+- Error tracking (Sentry, self-hosted or SaaS, with PII scrubbing) is added with the first staging deploy.
+- Uptime checks on both health endpoints.
+
+## Backups and recovery
+
+- Supabase daily backups (Pro); enable PITR before onboarding paying tenants.
+- Quarterly restore drill into a scratch project, verified with the isolation test suite.
+- Per-tenant export (Phase 7) supports both tenant offboarding and targeted recovery.

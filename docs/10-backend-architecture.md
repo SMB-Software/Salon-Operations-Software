@@ -1,0 +1,108 @@
+# 10 — Backend Architecture
+
+`apps/api` is one NestJS 12 application: a **modular monolith** (ADR-001). It's one deployable unit with strict internal module boundaries, so a module could be extracted later without rewriting callers.
+
+## Directory structure
+
+```
+apps/api/
+├── prisma/
+│   ├── schema.prisma            # data model (only models of built phases)
+│   ├── migrations/              # generated SQL + hand-written RLS/CHECK/GRANT sections
+│   └── seed.ts                  # idempotent reference data (permission catalog)
+├── prisma.config.ts             # Prisma CLI config (migration URL, seed command)
+├── src/
+│   ├── main.ts                  # logger, NestFactory, listen
+│   ├── bootstrap.ts             # HTTP pipeline shared by main.ts and e2e tests
+│   ├── app.module.ts            # root module: infrastructure + feature modules + global providers
+│   ├── config/                  # env schema (Zod), AppConfigService, AppConfigModule
+│   ├── database/                # PrismaService (RLS-scoped transactions), DatabaseModule
+│   ├── common/                  # cross-cutting, framework-level code only
+│   │   ├── context/             # RequestContext (AsyncLocalStorage: request id, principal)
+│   │   ├── middleware/          # request id + access log
+│   │   ├── filters/             # AllExceptionsFilter → error envelope
+│   │   ├── interceptors/        # ResponseEnvelopeInterceptor → { data, meta }
+│   │   ├── validation/          # global ValidationPipe, field-level error details
+│   │   ├── dto/                 # PaginationQueryDto, PaginatedResult
+│   │   └── http/                # Swagger setup
+│   ├── generated/prisma/        # Prisma client (generated, git-ignored)
+│   └── modules/
+│       ├── auth/                # Phase 0: @Public, @RequirePermissions; Phase 1: flows and guards
+│       └── health/              # liveness + readiness
+└── test/                        # e2e: HTTP foundation, tenant isolation
+```
+
+## Planned modules and boundaries
+
+| Module                               | Phase | Owns tables                                                 | May depend on                                                           |
+| ------------------------------------ | ----- | ----------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `auth`                               | 1     | auth_sessions, verification_tokens                          | users, tenants, access-control, audit                                   |
+| `tenants`                            | 1     | tenants, business_settings                                  | access-control (seed roles), branches, audit                            |
+| `branches`                           | 1     | branches, branch_settings                                   | audit                                                                   |
+| `users`                              | 1     | users, tenant_memberships, membership_branches              | access-control, audit, notifications (invite mail)                      |
+| `access-control`                     | 1     | roles, permissions, role_permissions, user_roles            | audit                                                                   |
+| `audit`                              | 1     | audit_logs                                                  | none (leaf)                                                             |
+| `platform`                           | 1     | none (uses tenants/users services)                          | tenants, users                                                          |
+| `customers`                          | 2     | customers, consents, notes                                  | audit                                                                   |
+| `employees`                          | 2     | employees, shifts, leave, attendance, skills                | branches, services, users                                               |
+| `services`                           | 2     | service catalogue, add-ons, resources                       | branches                                                                |
+| `appointments`                       | 2     | appointments, lines, status history                         | customers, employees, services                                          |
+| `sales` (POS, invoices, payments)    | 3     | invoices, items, payments, sequences, vouchers, cash drawer | customers, services, appointments, packages, inventory (stock-out port) |
+| `commissions`, `payroll`             | 4     | rules, commissions, payroll tables                          | employees, sales (read)                                                 |
+| `packages`, `memberships`, `loyalty` | 5     | package/membership/loyalty tables                           | customers, services, sales                                              |
+| `inventory`, `suppliers`             | 6     | products, stock, suppliers, POs                             | branches                                                                |
+| `expenses`                           | 7     | expenses, categories                                        | branches                                                                |
+| `reports`, `dashboard`               | 3, 7  | read models only                                            | read-only queries across modules                                        |
+| `notifications`, `marketing`         | 8     | templates, deliveries, campaigns                            | customers, events from other modules                                    |
+
+The brief's list is grouped slightly differently here. `roles` and `permissions` become one `access-control` module because they change together. `pos`, `invoices` and `payments` become one `sales` module because one checkout transaction spans all three, and splitting them would force distributed transactions inside a monolith.
+
+### Boundary rules
+
+1. A module's tables are written **only** by that module's services. Other modules call its exported service, or read through a query service it exports. They never inject Prisma to touch another module's tables.
+2. A module exports a small public surface (`exports: [CustomersService]`). Everything else is internal.
+3. Dependencies point one way (see the table). Cycles are design errors: fix them with domain events, not `forwardRef`.
+4. Side effects that shouldn't block the transaction, such as notifications and analytics, go through domain events (`@nestjs/event-emitter` in-process, Phase 2+). They move to a transactional outbox with `@nestjs/bullmq` when delivery must survive crashes (Phase 8).
+5. `common/` holds framework plumbing only, never business logic.
+
+## Request pipeline
+
+```
+HTTP request
+ → helmet, CORS                                 (bootstrap.ts)
+ → RequestContextMiddleware                     request id, access log, ALS store
+ → ThrottlerGuard                               rate limit (global)
+ → [Phase 1] JwtAuthGuard → PermissionsGuard    principal + permissions into RequestContext
+ → ValidationPipe                               DTO validation, whitelist, transform
+ → Controller (thin: map HTTP ↔ service call)
+ → Service (business rules; PrismaService.withCurrentTenant for data)
+ → ResponseEnvelopeInterceptor                  { data } / { data, meta }
+ → AllExceptionsFilter (on error)               { error: { code, message, details, requestId, … } }
+```
+
+## Cross-cutting concerns
+
+| Concern       | Implementation                                                                                                                                                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Configuration | `envSchema` (Zod) validated at boot. Typed `AppConfigService.get()`. `process.env` is read nowhere else. Secure defaults derive from `NODE_ENV` (Swagger off, JSON logs and the RLS role check enforced in production).                                         |
+| Logging       | Nest `ConsoleLogger` in JSON mode in production: one JSON object per line, to stdout, collected by the host. Access log per request: `requestId, method, path, statusCode, durationMs, tenantId`. Never log request bodies, tokens, passwords or personal data. |
+| Correlation   | `x-request-id`: accepted from the caller if it is safe (`[A-Za-z0-9._-]{8,128}`), generated otherwise. Echoed in the response header and in every error body.                                                                                                   |
+| Errors        | `AllExceptionsFilter` maps `HttpException`, validation errors, throttling and known Prisma errors (P2002 → 409, P2003 → 409, P2025 → 404). Anything else is logged with its stack and returned as a generic 500.                                                |
+| Validation    | Global `ValidationPipe` with `whitelist`, `forbidNonWhitelisted` and `transform`. Errors are flattened to `details: { "address.city": [...] }`.                                                                                                                 |
+| Transactions  | `prisma.withTenant(tenantId, async tx => …)` is the unit of work. Pass `tx` down to every repository or service call that must be atomic. Use `isolationLevel: 'Serializable'` (or row locks) for counters and balances.                                        |
+| Versioning    | URI versioning, global prefix `api`, default version `1` → `/api/v1/...`. A breaking change gets `@Version('2')` on the affected handlers only.                                                                                                                 |
+| API docs      | `@nestjs/swagger` with the CLI plugin (DTO properties and JSDoc comments become schema). UI at `/api/docs`, JSON at `/api/docs-json`. Disabled in production by default.                                                                                        |
+| Health        | `GET /api/v1/health` (liveness, no dependencies) and `GET /api/v1/health/ready` (database ping, 3 s timeout, 503 when down). Both `@Public()` and skip throttling.                                                                                              |
+| Rate limiting | `@nestjs/throttler` global default (`THROTTLE_LIMIT` per `THROTTLE_TTL_MS` per IP). Auth endpoints get tighter per-route limits in Phase 1. Set `TRUST_PROXY=true` behind a load balancer so the client IP is correct.                                          |
+| Shutdown      | `enableShutdownHooks()`; Prisma disconnects in `onModuleDestroy`.                                                                                                                                                                                               |
+
+## Database access
+
+- **Prisma 7 client** generated into `src/generated/prisma` (ESM, `.js` import extensions) and constructed with the **node-postgres driver adapter** (`@prisma/adapter-pg`).
+- `PrismaService` connects with `DATABASE_URL` as `salon_app`. The pool connects lazily, so the API starts and reports "not ready" when the database is down. With `DATABASE_ROLE_CHECK=enforce` it refuses to start if the role can bypass RLS.
+- The Prisma CLI (migrate, seed, studio) uses `MIGRATION_DATABASE_URL` (owner role, direct connection). The app never sees that URL.
+- Supabase: `DATABASE_URL` → Supavisor **transaction** pooler (port 6543) as `salon_app.<project-ref>`. `MIGRATION_DATABASE_URL` → direct connection or **session** pooler (port 5432) as `postgres`. Transaction-local `set_config` makes RLS context compatible with transaction pooling.
+
+## Testing hooks
+
+`configureApp()` is shared by `main.ts` and the e2e tests, so tests exercise the real pipeline. See [16-testing-strategy.md](16-testing-strategy.md).

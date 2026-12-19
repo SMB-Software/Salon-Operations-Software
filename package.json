@@ -1,0 +1,36 @@
+{
+  "name": "salon-operations-software",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-tenant SaaS platform for beauty salons, spas and wellness businesses.",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.12.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @salon/shared build && pnpm --parallel --filter @salon/shared --filter @salon/api --filter @salon/web dev",
+    "dev:api": "pnpm --filter @salon/shared build && pnpm --filter @salon/api dev",
+    "dev:web": "pnpm --filter @salon/shared build && pnpm --filter @salon/web dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @salon/api test:e2e",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "db:generate": "pnpm --filter @salon/api db:generate",
+    "db:validate": "pnpm --filter @salon/api db:validate",
+    "db:migrate": "pnpm --filter @salon/api db:migrate",
+    "db:deploy": "pnpm --filter @salon/api db:deploy",
+    "db:seed": "pnpm --filter @salon/api db:seed",
+    "db:studio": "pnpm --filter @salon/api db:studio",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
+  },
+  "devDependencies": {
+    "prettier": "^3.0.0",
+    "prettier-plugin-tailwindcss": "^0.7.0"
+  }
+}

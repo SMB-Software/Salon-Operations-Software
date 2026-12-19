@@ -1,0 +1,129 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/*
+ * Design tokens — docs/12-ui-ux-design-system.md.
+ * Components use semantic tokens only (bg-primary, text-muted-foreground, …);
+ * never raw palette values. Change the brand here, not in components.
+ */
+
+:root {
+  --radius: 0.75rem;
+
+  /* Surfaces: warm, slightly rosy neutrals */
+  --background: oklch(0.988 0.004 350);
+  --foreground: oklch(0.23 0.02 345);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+
+  /* Brand: rosewood plum (primary) + champagne (highlight) */
+  --primary: oklch(0.46 0.13 352);
+  --primary-foreground: oklch(0.985 0.006 350);
+  --highlight: oklch(0.8 0.08 78);
+  --highlight-foreground: oklch(0.3 0.05 60);
+
+  --secondary: oklch(0.957 0.013 350);
+  --secondary-foreground: oklch(0.32 0.06 350);
+  --muted: oklch(0.962 0.008 350);
+  --muted-foreground: oklch(0.5 0.02 345);
+  --accent: oklch(0.948 0.02 352);
+  --accent-foreground: oklch(0.36 0.1 352);
+
+  /* Status */
+  --destructive: oklch(0.56 0.2 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.56 0.12 158);
+  --success-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.74 0.14 72);
+  --warning-foreground: oklch(0.3 0.06 60);
+  --info: oklch(0.56 0.11 245);
+  --info-foreground: oklch(0.985 0 0);
+
+  --border: oklch(0.912 0.01 350);
+  --input: oklch(0.89 0.012 350);
+  --ring: oklch(0.46 0.13 352 / 0.45);
+
+  /* Sidebar */
+  --sidebar: oklch(0.975 0.008 350);
+  --sidebar-foreground: oklch(0.3 0.025 345);
+  --sidebar-accent: oklch(0.935 0.025 352);
+  --sidebar-accent-foreground: oklch(0.36 0.12 352);
+  --sidebar-border: oklch(0.915 0.012 350);
+
+  /* Charts (categorical, colour-blind-aware order) */
+  --chart-1: oklch(0.46 0.13 352);
+  --chart-2: oklch(0.7 0.1 78);
+  --chart-3: oklch(0.56 0.11 245);
+  --chart-4: oklch(0.56 0.12 158);
+  --chart-5: oklch(0.62 0.05 300);
+}
+
+@theme inline {
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Elevation: soft, tinted shadows */
+  --shadow-xs: 0 1px 2px 0 oklch(0.3 0.04 350 / 0.05);
+  --shadow-sm: 0 1px 3px 0 oklch(0.3 0.04 350 / 0.07), 0 1px 2px -1px oklch(0.3 0.04 350 / 0.06);
+  --shadow-md:
+    0 4px 12px -2px oklch(0.3 0.04 350 / 0.08), 0 2px 4px -2px oklch(0.3 0.04 350 / 0.05);
+  --shadow-lg: 0 16px 32px -8px oklch(0.3 0.04 350 / 0.12);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+}

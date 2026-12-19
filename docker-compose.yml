@@ -1,0 +1,29 @@
+# Local development database. Apps run on the host (pnpm dev) for fast reloads.
+#   pnpm docker:up     start PostgreSQL 17 on localhost:5432
+#   pnpm docker:down   stop it (data is kept in the salon-pgdata volume)
+# Values come from the root .env (copy .env.example); defaults below are dev-only.
+name: salon-platform
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-salon}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      # Read by the init script to create the restricted runtime role.
+      SALON_APP_PASSWORD: ${SALON_APP_PASSWORD:-salon_app_dev_password}
+    volumes:
+      - salon-pgdata:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-salon}']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  salon-pgdata:

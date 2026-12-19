@@ -1,0 +1,85 @@
+# 16 — Testing Strategy
+
+## Levels and tools
+
+| Level                   | Tool                                     | Location                                     | Runs                                |
+| ----------------------- | ---------------------------------------- | -------------------------------------------- | ----------------------------------- |
+| Unit (shared contracts) | Vitest                                   | `packages/shared/src/**/*.spec.ts`           | `pnpm test`                         |
+| Unit (API)              | Vitest                                   | `apps/api/src/**/*.spec.ts`, beside the code | `pnpm test`                         |
+| API e2e / integration   | Vitest + Supertest + Nest testing module | `apps/api/test/**/*.e2e-spec.ts`             | `pnpm test:e2e`                     |
+| Database / RLS          | Vitest against real PostgreSQL           | `apps/api/test/tenant-isolation.e2e-spec.ts` | `pnpm test:e2e` with DB env vars    |
+| Component (web)         | Vitest + Testing Library + jsdom         | `apps/web/src/**/*.test.tsx`                 | `pnpm test`                         |
+| Browser e2e             | Playwright (desktop Chrome + Pixel 7)    | `apps/web/e2e/*.spec.ts`                     | `pnpm --filter @salon/web test:e2e` |
+
+Vitest everywhere is deliberate: NestJS 12 scaffolds it, it's ESM-native, and one runner means one mocking API (`vi.fn()`).
+
+## What each level must cover
+
+- **Unit**: pure logic and its edge cases: env parsing, error mapping, pricing and tax maths (Phase 3), availability (Phase 2), commission rules (Phase 4). Fast, with no I/O.
+- **API e2e**: the real HTTP pipeline (`configureApp()` is shared with `main.ts`): routing and versioning, envelope, validation errors, auth and permission failures, status codes. One happy path and the important failure paths per endpoint.
+- **Database tests**: anything the database enforces: RLS isolation, composite FKs, exclusion constraints, immutability triggers, sequence gaps. They run against a real migrated PostgreSQL, never mocks.
+- **Component**: behaviour a user can observe: validation messages, disabled states, empty and error rendering. Query by role and label, not by class names.
+- **Browser e2e**: a few critical journeys per phase (sign in, book, check out) at desktop and mobile sizes.
+
+## Database for tests
+
+`apps/api/test/setup-env.ts` points the app at:
+
+| Variable                      | Role               | Purpose                                   |
+| ----------------------------- | ------------------ | ----------------------------------------- |
+| `TEST_DATABASE_URL`           | `salon_app`        | What the API uses at runtime; RLS applies |
+| `TEST_MIGRATION_DATABASE_URL` | owner (`postgres`) | Arranging fixtures and cleanup only       |
+
+Without them, database suites are **skipped**, not faked, and the readiness test asserts the 503 path instead. Locally (Docker running):
+
+```bash
+pnpm docker:up
+# the init script creates the salon_test database and the salon_app role
+MIGRATION_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/salon_test pnpm --filter @salon/api exec prisma migrate deploy
+TEST_DATABASE_URL=postgresql://salon_app:salon_app_dev_password@localhost:5432/salon_test \
+TEST_MIGRATION_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/salon_test \
+pnpm test:e2e
+```
+
+CI runs the same steps against a PostgreSQL 17 service container.
+
+Test data rules: every test creates its own tenants with random UUIDs and removes them afterwards. Suites never depend on seed data except the permission catalog. Mock data is never written to a non-test database.
+
+## Phase 0 verification record
+
+Commands actually executed on the Phase 0 codebase (Windows 10, Node 22.13, pnpm 10.33):
+
+| Check                    | Command                                               | Result                                                             |
+| ------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------ |
+| Prisma schema validates  | `pnpm db:validate`                                    | ✅ valid                                                           |
+| Prisma client generates  | `pnpm db:generate`                                    | ✅                                                                 |
+| Shared unit tests        | `pnpm --filter @salon/shared test`                    | ✅ 8 passed                                                        |
+| API unit tests           | `pnpm --filter @salon/api test`                       | ✅ 18 passed                                                       |
+| API e2e (no DB)          | `pnpm test:e2e`                                       | ✅ 7 passed, 6 skipped (DB suite)                                  |
+| Web unit/component tests | `pnpm --filter @salon/web test`                       | ✅ 12 passed                                                       |
+| Typecheck                | `pnpm typecheck`                                      | ✅ all packages                                                    |
+| Lint                     | `pnpm lint`                                           | ✅ all packages                                                    |
+| API build + start        | `pnpm --filter @salon/api build && node dist/main.js` | ✅ `/api/v1/health` 200, `/api/docs` 200, readiness 503 without DB |
+| Web production build     | `pnpm --filter @salon/web build`                      | ✅ 3 static routes + `/` redirect                                  |
+| Full gate                | `pnpm check` and `pnpm build` (root)                  | ✅ exit 0                                                          |
+
+Database-backed checks, run against the Docker PostgreSQL 17 database:
+
+| Check                                                                              | Result                                                              |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `prisma migrate deploy` on `salon` and `salon_test`                                | ✅ applied `20261219000000_init_platform_core`                      |
+| Drift: `prisma migrate diff --from-config-datasource --to-schema …`                | ✅ empty, so Prisma won't drop hand-written RLS, CHECKs or grants   |
+| `prisma db seed`                                                                   | ✅ 13 permissions                                                   |
+| RLS enabled / policies                                                             | ✅ 9 of 9 tables; policies scoped to `salon_app`                    |
+| API e2e with DB (`TEST_DATABASE_URL` set)                                          | ✅ 13 passed: HTTP suite (readiness 200) + 6 tenant-isolation tests |
+| Boot role check, `salon_app`, `enforce`                                            | ✅ starts; readiness `database: up`                                 |
+| Boot role check, `postgres`, `enforce`                                             | ✅ refuses to start ("bypasses row-level security")                 |
+| Playwright smoke (`pnpm --filter @salon/web test:e2e`, Chromium desktop + Pixel 7) | ✅ 5 passed, 1 skipped (mobile-only test on the desktop project)    |
+
+## CI gates
+
+`.github/workflows/ci.yml` runs on every push and PR: install (frozen lockfile) → format check → lint → typecheck → unit tests → Prisma validate → migrate a fresh Postgres → API e2e including RLS → builds. A red pipeline blocks merging.
+
+## Coverage
+
+Coverage is reported (`pnpm --filter @salon/api test:cov`) but not gated in Phase 0. From Phase 1, service modules aim for ≥ 80% line coverage. The goal is the important paths, not the number: every bug fix adds a test that fails without the fix.
