@@ -22,7 +22,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html lang="en" className={`${geist.variable} ${fraunces.variable}`}>
-      <body className="min-h-dvh">
+      {/* Browser extensions add attributes to <body> before React loads; ignore
+          those here only (children are still checked for hydration mismatches). */}
+      <body className="min-h-dvh" suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>

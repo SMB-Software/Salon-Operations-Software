@@ -2,14 +2,20 @@ packages:
   - apps/*
   - packages/*
 
-# pnpm 10 blocks dependency build scripts unless they are allow-listed here.
-onlyBuiltDependencies:
-  - '@prisma/engines'
-  - prisma
-  - esbuild
-  - sharp
-  - unrs-resolver
+# Dependency build scripts are blocked unless allowed here (pnpm 12: `allowBuilds`).
+# Allowed: native binaries and engines the toolchain needs. Denied: @scarf/scarf,
+# install-time usage analytics pulled in by swagger-ui-dist.
+allowBuilds:
+  '@parcel/watcher': true
+  '@prisma/engines': true
+  '@scarf/scarf': false
+  '@swc/core': true
+  esbuild: true
+  prisma: true
+  sharp: true
+  unrs-resolver: true
 
 # Supply-chain safeguard: never resolve a version published less than 24 hours ago.
 # Also avoids half-published release trains (a package released before its dependencies).
 minimumReleaseAge: 1440
+
