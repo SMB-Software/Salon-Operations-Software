@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CreditCard,
   Gift,
+  HandCoins,
   LayoutDashboard,
   type LucideIcon,
   Megaphone,
@@ -40,7 +41,7 @@ export interface NavGroup {
 }
 
 /** The phase whose modules are currently live. Bump as phases ship. */
-export const CURRENT_PHASE = 3;
+export const CURRENT_PHASE = 4;
 
 export const navigation: NavGroup[] = [
   {
@@ -110,7 +111,24 @@ export const navigation: NavGroup[] = [
         permission: 'employees.view',
         phase: 2,
       },
-      { title: 'Commissions', key: 'commissions', href: '/commissions', icon: Percent, phase: 4 },
+      {
+        title: 'Commissions',
+        key: 'commissions',
+        href: '/commissions',
+        icon: Percent,
+        // Staff hold commissions.view-own: they see their own statement.
+        permission: ['commissions.view', 'commissions.view-own'],
+        phase: 4,
+      },
+      {
+        title: 'Payroll',
+        key: 'payroll',
+        href: '/payroll',
+        icon: HandCoins,
+        // Staff hold payroll.view-own: they see their own payslips.
+        permission: ['payroll.view', 'payroll.view-own'],
+        phase: 4,
+      },
       { title: 'Packages', key: 'packages', href: '/packages', icon: Gift, phase: 5 },
       { title: 'Inventory', key: 'inventory', href: '/inventory', icon: Boxes, phase: 6 },
       { title: 'Expenses', key: 'expenses', href: '/expenses', icon: Receipt, phase: 7 },

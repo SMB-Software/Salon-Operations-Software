@@ -126,6 +126,44 @@ export const PERMISSION_CATALOG = [
     description: 'Open and close the cash drawer, record pay-ins and pay-outs',
   },
   { key: 'reports.view', scope: 'TENANT', description: 'View sales reports' },
+
+  // Tenant scope — Phase 4 employee compensation.
+  {
+    key: 'commissions.view',
+    scope: 'TENANT',
+    description: 'View the commissions and tips of staff at accessible branches, and the rules',
+  },
+  {
+    key: 'commissions.view-own',
+    scope: 'TENANT',
+    description: 'View your own commissions and tips (staff with a login)',
+  },
+  {
+    key: 'commissions.manage',
+    scope: 'TENANT',
+    description: 'Create and change commission rules, record commission adjustments',
+  },
+  {
+    key: 'payroll.view',
+    scope: 'TENANT',
+    description: 'View payroll runs, payslips, salary structures and advances',
+  },
+  {
+    key: 'payroll.view-own',
+    scope: 'TENANT',
+    description: 'View your own payslips (staff with a login)',
+  },
+  {
+    key: 'payroll.manage',
+    scope: 'TENANT',
+    description:
+      'Prepare payroll: salary structures, statutory contributions, advances, draft runs',
+  },
+  {
+    key: 'payroll.approve',
+    scope: 'TENANT',
+    description: 'Approve, reopen and lock payroll runs',
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

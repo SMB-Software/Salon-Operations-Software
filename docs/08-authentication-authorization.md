@@ -61,7 +61,7 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 - **Branch access** = all branches, or the `membership_branches` list ([05-multi-tenancy-design.md](05-multi-tenancy-design.md#branch-level-access)).
 - **Platform roles**: `users.platform_role` (`SUPER_ADMIN`, `PLATFORM_ADMIN`) map to platform permissions in code. They grant access to platform endpoints (`/platform/...`), **not** to tenant data.
 
-### Default role → permission matrix (Phase 1–3 catalog)
+### Default role → permission matrix (Phase 1–4 catalog)
 
 | Permission            | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
 | --------------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
@@ -97,8 +97,18 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 | sales.refund          |   ✓   |   ✓   |     ✓      |           |            |            |           |
 | cash-drawer.manage    |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
 | reports.view          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| **Phase 4**           |       |       |            |           |            |            |           |
+| commissions.view      |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| commissions.view-own  |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| commissions.manage    |   ✓   |   ✓   |            |           |            |            |           |
+| payroll.view          |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| payroll.view-own      |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| payroll.manage        |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| payroll.approve       |   ✓   |       |            |           |            |            |           |
 
 Phase 3 keys: `sales.create` checks out and takes payments; `sales.discount` is needed for any discount (the reason is audited); `sales.void` and `sales.refund` are separate so a business can let managers refund but not void; `cash-drawer.manage` opens, moves and closes the drawer; `reports.view` reads the sales reports. Tax rates and payment methods are business settings (`settings.view` / `settings.manage`). The migration grants the new keys to existing system roles, so businesses created before Phase 3 get them too.
+
+Phase 4 keys: `commissions.view` reads everyone's statements and the monthly summary (at the branches the member can access); `commissions.view-own` reads one's own statement (the staff profile linked to the login); `commissions.manage` edits rules and records adjustments. `payroll.view` reads runs, set-up and payslips; `payroll.manage` maintains salaries, statutory contributions and advances, and calculates, recalculates and edits draft runs; `payroll.approve` approves, reopens and locks a run and is held by the Business Owner only, so whoever prepares a payroll cannot also approve it. Payroll is business-wide: every payroll endpoint except one's own payslips also needs access to all branches (403 otherwise). `payroll.view-own` shows one's own payslips once their run is locked. The migration grants the new keys to existing system roles.
 
 Each later phase adds its module's keys and extends this matrix. Examples still to come: `commissions.view-own|view|manage`, `inventory.manage`, `reports.financial.view`.
 

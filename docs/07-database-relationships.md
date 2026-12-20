@@ -204,9 +204,46 @@ erDiagram
 | invoice taxes → tax rate; payments → payment method                                | RESTRICT  | Rates and methods are deactivated, not deleted                  |
 | document sequences, tax rates, payment methods, idempotency keys → tenant / branch | RESTRICT  | Branches and businesses with sales are deactivated, not deleted |
 
-## Target domain model (Phases 4–6, planned)
+## Phase 4: implemented schema
 
-A planning diagram for the parts not yet implemented (Phases 2 and 3 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
+Composite `(tenant_id, …)` keys as before. The commission ledger and locked payrolls are permanent, so relationships into them are `RESTRICT`; a draft run's payslips and lines go with it.
+
+```mermaid
+erDiagram
+    employees |o--o{ commission_rules : "own rule"
+    services |o--o{ commission_rules : targets
+    service_categories |o--o{ commission_rules : targets
+    commission_rules ||--o{ commission_rule_tiers : tiers
+    commission_rules |o--o{ commissions : "computed by (frozen)"
+    employees ||--o{ commissions : earns
+    branches ||--o{ commissions : at
+    invoices |o--o{ commissions : "earned on"
+    invoice_items |o--o{ commissions : "per line"
+    credit_notes |o--o{ commissions : "taken back by"
+    commissions |o--o{ commissions : "reversed by"
+    payrolls |o--o{ commissions : "paid out by"
+    employees ||--o{ salary_structures : "paid by"
+    salary_structures ||--o{ salary_structure_items : lines
+    employees ||--o{ employee_advances : borrows
+    payroll_periods ||--o{ payrolls : payslips
+    employees ||--o{ payrolls : "paid in"
+    branches ||--o{ payrolls : "home branch"
+    payrolls ||--o{ payroll_items : lines
+    employee_advances |o--o{ payroll_items : "recovered by"
+```
+
+### Referential actions (Phase 4)
+
+| Relationship                                                              | On delete | Reason                                                                |
+| ------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------- |
+| tiers → rule; structure items → structure                                 | CASCADE   | Replaced as a set with their parent                                   |
+| payrolls → run; payroll items → payroll                                   | CASCADE   | Only draft runs can be deleted (trigger); their payslips go with them |
+| commissions → invoice, line, credit note, rule, payroll, employee, branch | RESTRICT  | The ledger is permanent; rules are switched off, not deleted          |
+| payroll items → advance; advances, structures, payrolls → employee        | RESTRICT  | Staff are soft-deleted; pay history stays                             |
+
+## Target domain model (Phases 5–6, planned)
+
+A planning diagram for the parts not yet implemented (Phases 2–4 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
 
 ```mermaid
 erDiagram
@@ -228,9 +265,6 @@ erDiagram
     invoices ||--|{ invoice_items : lines
     invoices ||--o{ payments : "paid by"
     payment_methods ||--o{ payments : via
-    invoice_items ||--o{ commissions : earns
-    employees ||--o{ commissions : receives
-    commission_rules ||--o{ commissions : "calculated by"
 
     service_packages ||--|{ package_services : includes
     customers ||--o{ customer_packages : owns

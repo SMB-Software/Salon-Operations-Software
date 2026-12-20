@@ -201,6 +201,8 @@ model Tenant {
   taxRates          TaxRate[]
   paymentMethods    PaymentMethod[]
   idempotencyKeys   IdempotencyKey[]
+  commissionRules   CommissionRule[]
+  contributionRules PayrollContributionRule[]
 
   @@index([status])
   @@map("tenants")
@@ -286,6 +288,8 @@ model Branch {
   creditNotes    CreditNote[]
   giftVouchers   GiftVoucher[]
   cashSessions   CashDrawerSession[]
+  commissions    Commission[]
+  payrolls       Payroll[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -691,8 +695,9 @@ model ServiceCategory {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  services Service[]
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  services        Service[]
+  commissionRules CommissionRule[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -724,6 +729,7 @@ model Service {
   employees        EmployeeService[]
   appointmentLines AppointmentLine[]
   invoiceItems     InvoiceItem[]
+  commissionRules  CommissionRule[]
 
   @@unique([tenantId, id])
   @@index([tenantId, categoryId])
@@ -817,6 +823,11 @@ model Employee {
   appointmentLines AppointmentLine[]
   invoiceItems     InvoiceItem[]
   tips             InvoiceTip[]
+  commissionRules  CommissionRule[]
+  commissions      Commission[]
+  salaryStructures SalaryStructure[]
+  advances         EmployeeAdvance[]
+  payrolls         Payroll[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -1242,6 +1253,7 @@ model Invoice {
   payments     Payment[]
   creditNotes  CreditNote[]
   giftVouchers GiftVoucher[]
+  commissions  Commission[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, sequenceNumber])
@@ -1286,6 +1298,7 @@ model InvoiceItem {
   taxes           InvoiceTax[]
   creditNoteItems CreditNoteItem[]
   giftVoucher     GiftVoucher?
+  commissions     Commission[]
 
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
@@ -1398,10 +1411,11 @@ model CreditNote {
   issuedByName       String?  @map("issued_by_name") @db.VarChar(150)
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  branch   Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  invoice  Invoice          @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
-  items    CreditNoteItem[]
-  payments Payment[]
+  branch      Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  invoice     Invoice          @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  items       CreditNoteItem[]
+  payments    Payment[]
+  commissions Commission[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, sequenceNumber])
@@ -1545,4 +1559,399 @@ model CashDrawerMovement {
 
   @@index([tenantId, sessionId])
   @@map("cash_drawer_movements")
+}
+
+// =============================================================================
+// Phase 4 — employee compensation (commissions and payroll modules)
+//
+// Commissions are a ledger: each row freezes the rule, rate and base it was
+// earned with, so changing a rule never rewrites history (BR-C2). Refunds and
+// voids add negative rows. A payroll run is DRAFT → APPROVED → LOCKED; once
+// approved its figures can't change, and locking is final (triggers).
+// =============================================================================
+
+/// Lines a commission rule applies to. Products arrive with inventory (Phase 6).
+enum CommissionItemType {
+  SERVICE
+  CUSTOM
+
+  @@map("commission_item_type")
+}
+
+enum CommissionCalcType {
+  /// Percentage of the line's net amount, optionally tiered.
+  PERCENT
+  /// Fixed amount per unit sold.
+  FIXED
+
+  @@map("commission_calc_type")
+}
+
+enum CommissionKind {
+  COMMISSION
+  /// A tip for the person (G-14): owed to them, paid through payroll.
+  TIP
+  /// A manual correction with a reason.
+  ADJUSTMENT
+
+  @@map("commission_kind")
+}
+
+enum ContributionKind {
+  /// Deducted from the employee's pay (e.g. EPF 8%).
+  EMPLOYEE_DEDUCTION
+  /// Paid by the business on top (e.g. EPF 12%, ETF 3%).
+  EMPLOYER_CONTRIBUTION
+
+  @@map("contribution_kind")
+}
+
+enum SalaryItemType {
+  EARNING
+  DEDUCTION
+
+  @@map("salary_item_type")
+}
+
+enum AdvanceStatus {
+  OPEN
+  SETTLED
+  CANCELLED
+
+  @@map("advance_status")
+}
+
+enum PayrollStatus {
+  DRAFT
+  APPROVED
+  LOCKED
+
+  @@map("payroll_status")
+}
+
+enum PayrollItemType {
+  EARNING
+  DEDUCTION
+  EMPLOYER_CONTRIBUTION
+
+  @@map("payroll_item_type")
+}
+
+enum PayrollItemCategory {
+  BASIC
+  ALLOWANCE
+  COMMISSION
+  TIPS
+  STATUTORY
+  ADVANCE
+  OTHER
+
+  @@map("payroll_item_category")
+}
+
+// -----------------------------------------------------------------------------
+// Commissions
+// -----------------------------------------------------------------------------
+
+/// How much a person earns on a kind of line (BR-C1). The most specific active
+/// rule wins: person + service > person + category > person > service >
+/// category > everyone. At most one active rule per target (partial unique
+/// index). Never deleted: commissions refer to it; deactivate instead.
+model CommissionRule {
+  id          String             @id @default(uuid(7)) @db.Uuid
+  tenantId    String             @map("tenant_id") @db.Uuid
+  name        String             @db.VarChar(100)
+  itemType    CommissionItemType @map("item_type")
+  /// Null = everyone.
+  employeeId  String?            @map("employee_id") @db.Uuid
+  /// At most one of service and category (CHECK); services only for SERVICE rules.
+  serviceId   String?            @map("service_id") @db.Uuid
+  categoryId  String?            @map("category_id") @db.Uuid
+  calcType    CommissionCalcType @map("calc_type")
+  /// PERCENT: percentage of net (below the first tier).
+  rate        Decimal?           @db.Decimal(7, 4)
+  /// FIXED: amount per unit.
+  fixedAmount Decimal?           @map("fixed_amount") @db.Decimal(14, 2)
+  isActive    Boolean            @default(true) @map("is_active")
+  createdById String?            @map("created_by_id") @db.Uuid
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  employee    Employee?            @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  service     Service?             @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  category    ServiceCategory?     @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  tiers       CommissionRuleTier[]
+  commissions Commission[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, isActive])
+  @@map("commission_rules")
+}
+
+/// A higher percentage from a month-to-date sales threshold (progressive).
+model CommissionRuleTier {
+  tenantId   String   @map("tenant_id") @db.Uuid
+  ruleId     String   @map("rule_id") @db.Uuid
+  fromAmount Decimal  @map("from_amount") @db.Decimal(14, 2)
+  rate       Decimal  @db.Decimal(7, 4)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  rule CommissionRule @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, ruleId, fromAmount])
+  @@map("commission_rule_tiers")
+}
+
+/// One entry of a person's commission ledger: earned on a paid invoice line,
+/// a tip, a manual adjustment, or (negative, reverses_id set) money taken back
+/// by a refund or void. Immutable except settled_payroll_id, set once when a
+/// payroll that pays it out is locked (trigger).
+model Commission {
+  id               String              @id @default(uuid(7)) @db.Uuid
+  tenantId         String              @map("tenant_id") @db.Uuid
+  /// The selling branch (adjustments: the person's home branch).
+  branchId         String              @map("branch_id") @db.Uuid
+  employeeId       String              @map("employee_id") @db.Uuid
+  kind             CommissionKind
+  /// Local business date it counts on: when the invoice was paid, refunded or voided.
+  earnedOn         DateTime            @map("earned_on") @db.Date
+  /// Negative on reversals and on adjustments that take money back.
+  amount           Decimal             @db.Decimal(14, 2)
+  /// The net sales it was earned on (negative on refunds); 0 for tips and adjustments.
+  baseAmount       Decimal             @default(0) @map("base_amount") @db.Decimal(14, 2)
+  invoiceId        String?             @map("invoice_id") @db.Uuid
+  /// Frozen printed number of the invoice.
+  invoiceNumber    String?             @map("invoice_number") @db.VarChar(40)
+  invoiceItemId    String?             @map("invoice_item_id") @db.Uuid
+  creditNoteId     String?             @map("credit_note_id") @db.Uuid
+  /// Frozen from the rule when earned.
+  ruleId           String?             @map("rule_id") @db.Uuid
+  ruleName         String?             @map("rule_name") @db.VarChar(100)
+  calcType         CommissionCalcType? @map("calc_type")
+  /// The percentage actually paid (blended over tiers when tiered).
+  rate             Decimal?            @db.Decimal(7, 4)
+  fixedAmount      Decimal?            @map("fixed_amount") @db.Decimal(14, 2)
+  tiered           Boolean             @default(false)
+  /// The entry this one takes back (refunds, voids).
+  reversesId       String?             @map("reverses_id") @db.Uuid
+  /// Line description, or the reason of an adjustment or reversal.
+  description      String              @db.VarChar(255)
+  /// The payroll that paid it out (set once, when its run is locked).
+  settledPayrollId String?             @map("settled_payroll_id") @db.Uuid
+  createdById      String?             @map("created_by_id") @db.Uuid
+  createdByName    String?             @map("created_by_name") @db.VarChar(150)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  employee    Employee        @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  invoice     Invoice?        @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  invoiceItem InvoiceItem?    @relation(fields: [tenantId, invoiceItemId], references: [tenantId, id], onDelete: Restrict)
+  creditNote  CreditNote?     @relation(fields: [tenantId, creditNoteId], references: [tenantId, id], onDelete: Restrict)
+  rule        CommissionRule? @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: Restrict)
+  reverses    Commission?     @relation("CommissionReversal", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict)
+  reversedBy  Commission[]    @relation("CommissionReversal")
+  payroll     Payroll?        @relation(fields: [tenantId, settledPayrollId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, employeeId, earnedOn])
+  @@index([tenantId, branchId, earnedOn])
+  @@index([tenantId, invoiceId])
+  @@index([tenantId, settledPayrollId])
+  @@map("commissions")
+}
+
+// -----------------------------------------------------------------------------
+// Payroll set-up
+// -----------------------------------------------------------------------------
+
+/// A person's pay from a date (BR-C3): monthly basic salary, recurring
+/// allowances and deductions, and whether statutory contributions apply. The
+/// latest one starting on or before a period's end is used for it.
+model SalaryStructure {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  employeeId       String   @map("employee_id") @db.Uuid
+  effectiveFrom    DateTime @map("effective_from") @db.Date
+  basicSalary      Decimal  @map("basic_salary") @db.Decimal(14, 2)
+  statutoryApplies Boolean  @default(true) @map("statutory_applies")
+  notes            String?  @db.VarChar(255)
+  createdById      String?  @map("created_by_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee              @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  items    SalaryStructureItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, employeeId, effectiveFrom])
+  @@map("salary_structures")
+}
+
+/// A recurring allowance or deduction of a salary structure.
+model SalaryStructureItem {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  structureId String         @map("structure_id") @db.Uuid
+  type        SalaryItemType
+  name        String         @db.VarChar(100)
+  amount      Decimal        @db.Decimal(14, 2)
+  /// Counts as statutory earnings (EPF/ETF base). Earnings only (CHECK).
+  statutory   Boolean        @default(false)
+  sortOrder   Int            @default(0) @map("sort_order") @db.SmallInt
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  structure SalaryStructure @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([tenantId, structureId])
+  @@map("salary_structure_items")
+}
+
+/// A statutory contribution as a tenant rule (EPF/ETF in Sri Lanka), never
+/// hard-coded: a percentage of statutory earnings, deducted from the employee
+/// or paid by the employer.
+model PayrollContributionRule {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  tenantId           String           @map("tenant_id") @db.Uuid
+  name               String           @db.VarChar(50)
+  kind               ContributionKind
+  rate               Decimal          @db.Decimal(7, 4)
+  /// Whether commission counts as statutory earnings for it.
+  includesCommission Boolean          @default(false) @map("includes_commission")
+  isActive           Boolean          @default(true) @map("is_active")
+  sortOrder          Int              @default(0) @map("sort_order") @db.SmallInt
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("payroll_contribution_rules")
+}
+
+/// Money paid to a person ahead of payroll, recovered from later payrolls
+/// (in installments). recovered_amount grows when a payroll recovering it is
+/// locked.
+model EmployeeAdvance {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  employeeId        String        @map("employee_id") @db.Uuid
+  amount            Decimal       @db.Decimal(14, 2)
+  issuedOn          DateTime      @map("issued_on") @db.Date
+  reason            String        @db.VarChar(255)
+  /// Recovered per payroll; null = all at once.
+  installmentAmount Decimal?      @map("installment_amount") @db.Decimal(14, 2)
+  recoveredAmount   Decimal       @default(0) @map("recovered_amount") @db.Decimal(14, 2)
+  status            AdvanceStatus @default(OPEN)
+  createdById       String?       @map("created_by_id") @db.Uuid
+  createdByName     String?       @map("created_by_name") @db.VarChar(150)
+  cancelledAt       DateTime?     @map("cancelled_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee   Employee      @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  recoveries PayrollItem[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, employeeId, status])
+  @@map("employee_advances")
+}
+
+// -----------------------------------------------------------------------------
+// Payroll runs
+// -----------------------------------------------------------------------------
+
+/// A payroll run for one calendar month, business-wide. One run per month;
+/// runs are locked in order. Totals are the sums of its payrolls (trigger).
+model PayrollPeriod {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @map("tenant_id") @db.Uuid
+  name            String        @db.VarChar(100)
+  startDate       DateTime      @map("start_date") @db.Date
+  endDate         DateTime      @map("end_date") @db.Date
+  status          PayrollStatus @default(DRAFT)
+  currencyCode    String        @map("currency_code") @db.Char(3)
+  totalGross      Decimal       @default(0) @map("total_gross") @db.Decimal(14, 2)
+  totalDeductions Decimal       @default(0) @map("total_deductions") @db.Decimal(14, 2)
+  totalNet        Decimal       @default(0) @map("total_net") @db.Decimal(14, 2)
+  totalEmployer   Decimal       @default(0) @map("total_employer") @db.Decimal(14, 2)
+  calculatedAt    DateTime      @default(now()) @map("calculated_at") @db.Timestamptz(6)
+  approvedAt      DateTime?     @map("approved_at") @db.Timestamptz(6)
+  approvedById    String?       @map("approved_by_id") @db.Uuid
+  approvedByName  String?       @map("approved_by_name") @db.VarChar(150)
+  lockedAt        DateTime?     @map("locked_at") @db.Timestamptz(6)
+  lockedById      String?       @map("locked_by_id") @db.Uuid
+  lockedByName    String?       @map("locked_by_name") @db.VarChar(150)
+  createdById     String?       @map("created_by_id") @db.Uuid
+  createdByName   String?       @map("created_by_name") @db.VarChar(150)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payrolls Payroll[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, startDate])
+  @@map("payroll_periods")
+}
+
+/// One person's pay in a run, with its frozen totals (= its items, trigger).
+model Payroll {
+  id                    String   @id @default(uuid(7)) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  periodId              String   @map("period_id") @db.Uuid
+  employeeId            String   @map("employee_id") @db.Uuid
+  /// Frozen for the payslip.
+  employeeName          String   @map("employee_name") @db.VarChar(150)
+  jobTitle              String?  @map("job_title") @db.VarChar(100)
+  branchId              String   @map("branch_id") @db.Uuid
+  basicSalary           Decimal  @map("basic_salary") @db.Decimal(14, 2)
+  /// Net commission (with adjustments) and tips paid out: what locking claims.
+  commissionTotal       Decimal  @map("commission_total") @db.Decimal(14, 2)
+  tipTotal              Decimal  @map("tip_total") @db.Decimal(14, 2)
+  grossPay              Decimal  @map("gross_pay") @db.Decimal(14, 2)
+  totalDeductions       Decimal  @map("total_deductions") @db.Decimal(14, 2)
+  employerContributions Decimal  @map("employer_contributions") @db.Decimal(14, 2)
+  netPay                Decimal  @map("net_pay") @db.Decimal(14, 2)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  period      PayrollPeriod @relation(fields: [tenantId, periodId], references: [tenantId, id], onDelete: Cascade)
+  employee    Employee      @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  branch      Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  items       PayrollItem[]
+  commissions Commission[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, periodId, employeeId])
+  @@index([tenantId, employeeId])
+  @@map("payrolls")
+}
+
+/// An earning, deduction or employer contribution of a payroll.
+model PayrollItem {
+  id                 String              @id @default(uuid(7)) @db.Uuid
+  tenantId           String              @map("tenant_id") @db.Uuid
+  payrollId          String              @map("payroll_id") @db.Uuid
+  type               PayrollItemType
+  category           PayrollItemCategory
+  name               String              @db.VarChar(100)
+  amount             Decimal             @db.Decimal(14, 2)
+  /// Statutory lines: the frozen rate and the earnings it applied to.
+  rate               Decimal?            @db.Decimal(7, 4)
+  baseAmount         Decimal?            @map("base_amount") @db.Decimal(14, 2)
+  contributionRuleId String?             @map("contribution_rule_id") @db.Uuid
+  advanceId          String?             @map("advance_id") @db.Uuid
+  /// Added by hand; kept when the run is recalculated.
+  isManual           Boolean             @default(false) @map("is_manual")
+  /// Counts as statutory earnings (manual earnings).
+  statutory          Boolean             @default(false)
+  sortOrder          Int                 @default(0) @map("sort_order") @db.SmallInt
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  payroll Payroll          @relation(fields: [tenantId, payrollId], references: [tenantId, id], onDelete: Cascade)
+  advance EmployeeAdvance? @relation(fields: [tenantId, advanceId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, payrollId])
+  @@index([tenantId, advanceId])
+  @@map("payroll_items")
 }

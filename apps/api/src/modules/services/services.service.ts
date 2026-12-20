@@ -303,7 +303,22 @@ export class ServicesService {
     }
   }
 
-  private async assertCategory(tx: Tx, categoryId: string | null | undefined): Promise<void> {
+  /**
+   * Category of each service (deleted ones too: invoices refer to them), for
+   * commission rules that target a category.
+   */
+  async categoriesFor(tx: Tx, ids: readonly string[]): Promise<Map<string, string | null>> {
+    const unique = [...new Set(ids)];
+    if (!unique.length) return new Map();
+    const rows = await tx.service.findMany({
+      where: { id: { in: unique }, tenantId: RequestContext.requireTenantId() },
+      select: { id: true, categoryId: true },
+    });
+    return new Map(rows.map((r) => [r.id, r.categoryId]));
+  }
+
+  /** 422 UNKNOWN_CATEGORY unless the category exists (no-op for null). */
+  async assertCategory(tx: Tx, categoryId: string | null | undefined): Promise<void> {
     if (!categoryId) return;
     const found = await tx.serviceCategory.count({
       where: { id: categoryId, tenantId: RequestContext.requireTenantId() },

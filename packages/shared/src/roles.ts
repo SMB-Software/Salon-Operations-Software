@@ -63,6 +63,15 @@ const SALES_CONTROL = [
   'reports.view',
 ] as const satisfies readonly PermissionKey[];
 
+/**
+ * Phase 4: every member may see their own commissions and payslips. It only
+ * shows anything when the login is linked to a staff profile.
+ */
+const OWN_PAY = [
+  'commissions.view-own',
+  'payroll.view-own',
+] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -91,6 +100,12 @@ export const SYSTEM_TENANT_ROLES = [
       'services.manage',
       ...CHECKOUT,
       ...SALES_CONTROL,
+      // Phase 4: runs compensation; approving and locking payroll stays with the owner.
+      'commissions.view',
+      'commissions.manage',
+      'payroll.view',
+      'payroll.manage',
+      ...OWN_PAY,
     ],
     allBranchesByDefault: true,
   },
@@ -109,6 +124,8 @@ export const SYSTEM_TENANT_ROLES = [
       'employees.manage',
       ...CHECKOUT,
       ...SALES_CONTROL,
+      'commissions.view',
+      ...OWN_PAY,
     ],
     allBranchesByDefault: false,
   },
@@ -116,14 +133,14 @@ export const SYSTEM_TENANT_ROLES = [
     key: 'receptionist',
     name: 'Receptionist',
     description: 'Front desk: bookings, check-in and billing at assigned branches.',
-    permissions: ['dashboard.view', 'branches.view', ...FRONT_DESK, ...CHECKOUT],
+    permissions: ['dashboard.view', 'branches.view', ...FRONT_DESK, ...CHECKOUT, ...OWN_PAY],
     allBranchesByDefault: false,
   },
   {
     key: 'beautician',
     name: 'Beautician / Stylist',
     description: 'Sees own schedule and own performance.',
-    permissions: ['dashboard.view', 'services.view', 'appointments.view-own'],
+    permissions: ['dashboard.view', 'services.view', 'appointments.view-own', ...OWN_PAY],
     allBranchesByDefault: false,
   },
   {
@@ -141,6 +158,11 @@ export const SYSTEM_TENANT_ROLES = [
       'appointments.view',
       'sales.view',
       'reports.view',
+      // Phase 4: prepares payroll; the owner approves and locks it.
+      'commissions.view',
+      'payroll.view',
+      'payroll.manage',
+      ...OWN_PAY,
     ],
     allBranchesByDefault: true,
   },
@@ -148,7 +170,7 @@ export const SYSTEM_TENANT_ROLES = [
     key: 'inventory-manager',
     name: 'Inventory Manager',
     description: 'Products, stock and suppliers.',
-    permissions: ['dashboard.view', 'branches.view', 'services.view'],
+    permissions: ['dashboard.view', 'branches.view', 'services.view', ...OWN_PAY],
     allBranchesByDefault: false,
   },
 ] as const satisfies readonly SystemRoleDefinition[];

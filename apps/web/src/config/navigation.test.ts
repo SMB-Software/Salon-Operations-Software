@@ -26,7 +26,7 @@ describe('navigation', () => {
     expect(titles(['platform.tenants.view'])).toContain('Platform');
   });
 
-  it('marks Phase 0–3 modules as available', () => {
+  it('marks Phase 0–4 modules as available', () => {
     const available = navigation.flatMap((g) => g.items).filter(isAvailable);
     expect(available.map((i) => i.href)).toEqual([
       '/dashboard',
@@ -36,6 +36,8 @@ describe('navigation', () => {
       '/sales',
       '/services',
       '/employees',
+      '/commissions',
+      '/payroll',
       '/reports',
       '/settings',
       '/platform/tenants',
@@ -48,6 +50,15 @@ describe('navigation', () => {
     expect(hrefs(['appointments.view-own'])).toContain('/appointments');
     expect(hrefs(['appointments.view'])).toContain('/appointments');
     expect(hrefs(['appointments.view-own'])).not.toContain('/customers');
+  });
+
+  it('shows Commissions and Payroll to staff with the own-view permissions', () => {
+    const hrefs = (perms: string[]) =>
+      visibleNavigation(new Set(perms)).flatMap((g) => g.items.map((i) => i.href));
+    expect(hrefs(['commissions.view-own', 'payroll.view-own'])).toEqual(
+      expect.arrayContaining(['/commissions', '/payroll']),
+    );
+    expect(hrefs(['sales.view'])).not.toContain('/payroll');
   });
 
   it('has a message for every item and group', async () => {

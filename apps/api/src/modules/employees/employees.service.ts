@@ -50,6 +50,17 @@ export interface EmployeeRemovalGuard {
   assertCanRemove(tx: Tx, employeeId: string): Promise<void>;
 }
 
+/** A staff member as compensation sees them. */
+export interface StaffDirectoryEntry {
+  id: string;
+  fullName: string;
+  jobTitle: string | null;
+  branchId: string;
+  userId: string | null;
+  status: 'ACTIVE' | 'INACTIVE';
+  deletedAt: Date | null;
+}
+
 /** Longest range a roster or calendar query may cover. */
 export const MAX_RANGE_DAYS = 31;
 
@@ -315,6 +326,30 @@ export class EmployeesService {
     return tx.employee.findFirst({
       where: { tenantId: RequestContext.requireTenantId(), userId, deletedAt: null },
       select: { id: true },
+    });
+  }
+
+  /**
+   * Staff for compensation (commissions, payroll): by id, deleted profiles
+   * included (their history still needs a name); without ids, every live
+   * profile, active or not. Ignores branch access: callers scope by branch.
+   */
+  directory(tx: Tx, ids?: readonly string[]): Promise<StaffDirectoryEntry[]> {
+    return tx.employee.findMany({
+      where: {
+        tenantId: RequestContext.requireTenantId(),
+        ...(ids ? { id: { in: [...new Set(ids)] } } : { deletedAt: null }),
+      },
+      select: {
+        id: true,
+        fullName: true,
+        jobTitle: true,
+        branchId: true,
+        userId: true,
+        status: true,
+        deletedAt: true,
+      },
+      orderBy: [{ sortOrder: 'asc' }, { fullName: 'asc' }],
     });
   }
 

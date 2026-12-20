@@ -90,3 +90,41 @@ describe('Phase 3 role grants', () => {
     expect(grants('beautician').some((k) => k.startsWith('sales.'))).toBe(false);
   });
 });
+
+describe('Phase 4 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+
+  it('lets every member see their own commissions and payslips', () => {
+    for (const role of SYSTEM_TENANT_ROLES) {
+      if (role.permissions === 'ALL') continue;
+      expect(role.permissions, role.key).toEqual(
+        expect.arrayContaining(['commissions.view-own', 'payroll.view-own']),
+      );
+    }
+  });
+
+  it('shows beauticians only their own pay', () => {
+    expect(grants('beautician')).not.toContain('commissions.view');
+    expect(grants('beautician')).not.toContain('payroll.view');
+  });
+
+  it('lets the accountant prepare payroll but leaves approval to the owner', () => {
+    expect(grants('accountant')).toEqual(
+      expect.arrayContaining(['payroll.view', 'payroll.manage', 'commissions.view']),
+    );
+    for (const role of SYSTEM_TENANT_ROLES) {
+      if (role.permissions === 'ALL') continue;
+      expect(role.permissions, role.key).not.toContain('payroll.approve');
+    }
+  });
+
+  it('lets administrators manage commission rules; managers only read them', () => {
+    expect(grants('business-admin')).toContain('commissions.manage');
+    expect(grants('branch-manager')).toContain('commissions.view');
+    expect(grants('branch-manager')).not.toContain('commissions.manage');
+    expect(grants('receptionist')).not.toContain('commissions.view');
+  });
+});

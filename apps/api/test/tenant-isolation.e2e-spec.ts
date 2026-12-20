@@ -323,6 +323,95 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       });
     });
 
+    // Phase 4 tables: one row of each in business B only (a payroll run and
+    // its rows in one transaction: their totals are checked at commit).
+    const lineB = await owner.invoiceItem.findFirstOrThrow({
+      where: { ...b, type: 'SERVICE' },
+      include: { invoice: true },
+    });
+    const ruleB = await owner.commissionRule.create({
+      data: { ...b, name: 'B services', itemType: 'SERVICE', calcType: 'PERCENT', rate: '10' },
+    });
+    await owner.commissionRuleTier.create({
+      data: { ...b, ruleId: ruleB.id, fromAmount: '100000', rate: '12' },
+    });
+    await owner.commission.create({
+      data: {
+        ...b,
+        branchId: branchB.id,
+        employeeId: employeeB.id,
+        kind: 'COMMISSION',
+        earnedOn: businessDate,
+        amount: '10',
+        baseAmount: '100',
+        invoiceId: lineB.invoiceId,
+        invoiceNumber: lineB.invoice.number,
+        invoiceItemId: lineB.id,
+        ruleId: ruleB.id,
+        ruleName: ruleB.name,
+        calcType: 'PERCENT',
+        rate: '10',
+        description: 'B cut',
+      },
+    });
+    const structureB = await owner.salaryStructure.create({
+      data: { ...b, employeeId: employeeB.id, effectiveFrom: businessDate, basicSalary: '1000' },
+    });
+    await owner.salaryStructureItem.create({
+      data: { ...b, structureId: structureB.id, type: 'EARNING', name: 'Travel', amount: '100' },
+    });
+    await owner.payrollContributionRule.create({
+      data: { ...b, name: 'EPF', kind: 'EMPLOYEE_DEDUCTION', rate: '8' },
+    });
+    await owner.employeeAdvance.create({
+      data: {
+        ...b,
+        employeeId: employeeB.id,
+        amount: '500',
+        issuedOn: businessDate,
+        reason: 'Festival',
+      },
+    });
+    await owner.$transaction(async (tx) => {
+      const period = await tx.payrollPeriod.create({
+        data: {
+          ...b,
+          name: 'January 2030',
+          startDate: new Date(Date.UTC(2030, 0, 1)),
+          endDate: new Date(Date.UTC(2030, 0, 31)),
+          currencyCode: 'LKR',
+          totalGross: '1000',
+          totalNet: '1000',
+        },
+      });
+      const payroll = await tx.payroll.create({
+        data: {
+          ...b,
+          periodId: period.id,
+          employeeId: employeeB.id,
+          employeeName: 'B Stylist',
+          branchId: branchB.id,
+          basicSalary: '1000',
+          commissionTotal: '0',
+          tipTotal: '0',
+          grossPay: '1000',
+          totalDeductions: '0',
+          employerContributions: '0',
+          netPay: '1000',
+        },
+      });
+      await tx.payrollItem.create({
+        data: {
+          ...b,
+          payrollId: payroll.id,
+          type: 'EARNING',
+          category: 'BASIC',
+          name: 'Basic salary',
+          amount: '1000',
+        },
+      });
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -338,6 +427,13 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 4 rows, children first (a draft run takes its payrolls with it).
+    await owner.payrollPeriod.deleteMany(both);
+    await owner.commission.deleteMany(both);
+    await owner.employeeAdvance.deleteMany(both);
+    await owner.payrollContributionRule.deleteMany(both);
+    await owner.salaryStructure.deleteMany(both);
+    await owner.commissionRule.deleteMany(both);
     // Phase 3 rows, children first.
     await owner.idempotencyKey.deleteMany(both);
     await owner.giftVoucherTransaction.deleteMany(both);
@@ -678,6 +774,60 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
         }),
       ).rejects.toThrow();
       expect(await owner.invoice.count({ where: { number: 'INV-B1-000002' } })).toBe(0);
+    });
+  });
+
+  describe('Phase 4 tables', () => {
+    const PHASE_4 = [
+      'commissionRule',
+      'commissionRuleTier',
+      'commission',
+      'salaryStructure',
+      'salaryStructureItem',
+      'payrollContributionRule',
+      'employeeAdvance',
+      'payrollPeriod',
+      'payroll',
+      'payrollItem',
+    ] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_4)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        rules: (await tx.commissionRule.updateMany({ data: { isActive: false } })).count,
+        structures: (await tx.salaryStructure.updateMany({ data: { basicSalary: '1' } })).count,
+        advances: (await tx.employeeAdvance.updateMany({ data: { reason: 'x' } })).count,
+        runs: (await tx.payrollPeriod.deleteMany({})).count,
+      }));
+      expect(touched).toEqual({ rules: 0, structures: 0, advances: 0, runs: 0 });
+    });
+
+    it('keeps the commission ledger append-only (only the payout mark is set, once)', async () => {
+      await expect(app.withTenant(tenantB, (tx) => tx.commission.deleteMany({}))).rejects.toThrow();
+      await expect(
+        owner.commission.updateMany({ where: { tenantId: tenantB }, data: { amount: '99' } }),
+      ).rejects.toThrow();
+    });
+
+    it('rejects a payroll whose totals do not match its lines', async () => {
+      const payroll = await owner.payroll.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.payroll.update({ where: { id: payroll.id }, data: { grossPay: '2000' } }),
+      ).rejects.toThrow();
     });
   });
 });

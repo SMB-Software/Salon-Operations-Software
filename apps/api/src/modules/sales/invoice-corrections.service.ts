@@ -80,6 +80,7 @@ export class InvoiceCorrectionsService {
             voidReason: dto.reason,
           },
         });
+        await this.invoices.notifyVoided(tx, invoice, branch.effectiveTimezone);
         await this.audit.record(tx, {
           action: 'invoice.voided',
           entityType: 'invoice',
@@ -152,6 +153,13 @@ export class InvoiceCorrectionsService {
         await tx.creditNoteItem.createMany({
           data: parts.map((p) => ({ tenantId: invoice.tenantId, creditNoteId: note.id, ...p })),
         });
+        await this.invoices.notifyCredited(
+          tx,
+          invoice,
+          note,
+          parts.map((p) => ({ invoiceItemId: p.invoiceItemId, netAmount: p.netAmount })),
+          branch.effectiveTimezone,
+        );
         await this.payments.refund(tx, invoice, note.id, dto.payments, till(branch));
         await tx.invoice.update({
           where: { id },

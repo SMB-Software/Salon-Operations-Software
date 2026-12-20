@@ -13,10 +13,12 @@ import { AppointmentsModule } from './modules/appointments/appointments.module.j
 import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { BranchesModule } from './modules/branches/branches.module.js';
+import { CommissionsModule } from './modules/commissions/commissions.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
 import { EmployeesModule } from './modules/employees/employees.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
+import { PayrollModule } from './modules/payroll/payroll.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { SalesModule } from './modules/sales/sales.module.js';
@@ -56,8 +58,12 @@ import { UsersModule } from './modules/users/users.module.js';
     ServicesModule,
     EmployeesModule,
     AppointmentsModule,
+    // Phase 3: sales and revenue
     SalesModule,
     ReportsModule,
+    // Phase 4: employee compensation
+    CommissionsModule,
+    PayrollModule,
     HealthModule,
   ],
   providers: [

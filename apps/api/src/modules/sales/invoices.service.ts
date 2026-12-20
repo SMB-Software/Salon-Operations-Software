@@ -49,6 +49,7 @@ import {
 import { formatDocumentNumber } from './numbering.js';
 import { PaymentsService, type Till } from './payments.service.js';
 import { INVOICE_EVENTS, type InvoiceEvent } from './sales.events.js';
+import type { CreditedInvoice, InvoiceSettlementParticipant } from './sales.participants.js';
 import { SalesSettingsService } from './sales-settings.service.js';
 
 type Tx = TenantTransaction;
@@ -76,6 +77,8 @@ const money = (value: Prisma.Decimal) => value.toFixed(2);
  */
 @Injectable()
 export class InvoicesService implements OnModuleInit {
+  private readonly participants: InvoiceSettlementParticipant[] = [];
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -108,6 +111,11 @@ export class InvoicesService implements OnModuleInit {
         return invoices.count + vouchers.count;
       },
     });
+  }
+
+  /** Called by modules that act on settlements in the same transaction (commissions). */
+  registerSettlementParticipant(participant: InvoiceSettlementParticipant): void {
+    this.participants.push(participant);
   }
 
   // ---------------------------------------------------------------------------
@@ -259,6 +267,7 @@ export class InvoicesService implements OnModuleInit {
         }
         const branch = await this.branches.requireAccessible(tx, invoice.branchId);
         const paid = await this.payments.receive(tx, invoice, dto.payments, till(branch));
+        if (paid) await this.notifyPaid(tx, invoice, branch.effectiveTimezone);
         await this.audit.record(tx, {
           action: 'invoice.payment-received',
           entityType: 'invoice',
@@ -398,6 +407,7 @@ export class InvoicesService implements OnModuleInit {
       });
     }
     const paid = await this.payments.receive(tx, invoice, dto.payments ?? [], till(branch));
+    if (paid) await this.notifyPaid(tx, invoice, branch.effectiveTimezone);
     if (appointment) afterCommit.push(await this.appointments.completeForCheckout(tx, appointment));
 
     await this.audit.record(tx, {
@@ -636,6 +646,53 @@ export class InvoicesService implements OnModuleInit {
     return row;
   }
 
+  /** Settlement participants (commissions): the invoice is now paid in full. */
+  private async notifyPaid(tx: Tx, invoice: Invoice, timeZone: string): Promise<void> {
+    if (!this.participants.length) return;
+    const where = { tenantId: invoice.tenantId, invoiceId: invoice.id };
+    const items = await tx.invoiceItem.findMany({ where, orderBy: { sortOrder: 'asc' } });
+    const tips = await tx.invoiceTip.findMany({ where });
+    const settled = {
+      ...correction(invoice, timeZone),
+      lines: items.map((i) => ({
+        id: i.id,
+        type: i.type,
+        serviceId: i.serviceId,
+        employeeId: i.employeeId,
+        description: i.description,
+        quantity: i.quantity.toString(),
+        netAmount: money(i.netAmount),
+      })),
+      tips: tips.map((t) => ({ employeeId: t.employeeId, amount: money(t.amount) })),
+    };
+    for (const participant of this.participants) await participant.invoicePaid(tx, settled);
+  }
+
+  /** Settlement participants: the invoice was voided in this transaction. */
+  async notifyVoided(tx: Tx, invoice: Invoice, timeZone: string): Promise<void> {
+    for (const participant of this.participants) {
+      await participant.invoiceVoided(tx, correction(invoice, timeZone));
+    }
+  }
+
+  /** Settlement participants: a credit note was issued against the invoice. */
+  async notifyCredited(
+    tx: Tx,
+    invoice: Invoice,
+    note: { id: string; number: string },
+    items: CreditedInvoice['items'],
+    timeZone: string,
+  ): Promise<void> {
+    for (const participant of this.participants) {
+      await participant.invoiceCredited(tx, {
+        ...correction(invoice, timeZone),
+        creditNoteId: note.id,
+        creditNoteNumber: note.number,
+        items,
+      });
+    }
+  }
+
   emit(event: string, row: Invoice, extra: Partial<InvoiceEvent> = {}): void {
     const payload: InvoiceEvent = {
       tenantId: row.tenantId,
@@ -650,6 +707,14 @@ export class InvoicesService implements OnModuleInit {
     this.events.emit(event, payload);
   }
 }
+
+const correction = (invoice: Invoice, timeZone: string) => ({
+  tenantId: invoice.tenantId,
+  invoiceId: invoice.id,
+  number: invoice.number,
+  branchId: invoice.branchId,
+  businessDate: localDate(new Date(), timeZone),
+});
 
 export const till = (branch: SalesBranch): Till => ({
   branchId: branch.id,

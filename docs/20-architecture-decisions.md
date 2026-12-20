@@ -119,3 +119,21 @@ Format: context → decision → consequences. Status is _Accepted_ unless noted
 **Decision.** A print-only route (`/sales/invoices/[id]/receipt`, outside the app shell) renders the receipt from `GET /sales/invoices/:id/receipt` with print CSS that hides everything but the receipt and fills the paper's width, so it prints on receipt printers and A4 alike. Customers who want a file use the browser's "Save as PDF".
 
 **Consequences.** No new infrastructure, and the receipt uses the same fonts and formatting as the app. Emailing or WhatsApp-ing an invoice (Phase 8) will need a server PDF; that is when the engine is chosen.
+
+## ADR-016: Commissions are written in the sale's transaction
+
+**Context.** Phase 4 must generate commissions when an invoice is paid and take them back on refund or void. Phase 3 emits `invoice.paid|voided|refunded` events, but only after commit and in process: there is no outbox until Phase 8. A listener that fails or a process that stops between the commit and the listener would leave a paid sale without its commission, and payroll would silently underpay. Commissions are money owed to staff, so they need the same guarantees as the sale.
+
+**Decision.** `sales` defines a small port, `InvoiceSettlementParticipant` (`invoicePaid`, `invoiceVoided`, `invoiceCredited`), and `InvoicesService.registerSettlementParticipant`, like the customer-merge participants. `commissions` registers itself at start-up and is called with the sale's transaction client when an invoice becomes `PAID` (checkout or a later payment), when it is voided and when a credit note is issued. Commission and tip rows therefore commit or roll back with the sale; an idempotent replay never writes twice (and partial unique indexes back this up). Each person's ledger writes are serialised with `pg_advisory_xact_lock`, so month-to-date tiers are computed against a consistent ledger. The rule matching and maths are pure functions in `@salon/shared`.
+
+Tips go into the same ledger as kind `TIP`, so payroll pays commission and tips out the same way, and a void takes both back.
+
+**Consequences.** No lost or duplicated commissions, and no reconciliation job. A checkout does a little more work in its transaction (a rules query and one insert). `sales` still does not depend on `commissions`: the dependency arrow stays one way. When the outbox arrives (Phase 8), notifications and other non-financial reactions use it; money that must balance stays in-transaction.
+
+## ADR-017: Payroll is monthly, business-wide and locked in order
+
+**Context.** Salons in Sri Lanka pay monthly, statutory schemes (EPF/ETF) are reported per employer, and staff can work at several branches. A payroll that pays commissions must not pay the same entry twice, and a paid payroll must never change.
+
+**Decision.** One run per calendar month for the whole business (`payroll_periods` unique by start date); creating or changing a run requires access to all branches. Runs are processed in order: a new run needs every earlier run locked and must start after the last one. A run is a draft (recalculated from the data, plus lines added by hand), approved by a holder of `payroll.approve` (only the Business Owner by default) after the figures are recomputed and found unchanged (409 `PAYROLL_CHANGED` otherwise), then locked once paid. Locking marks every unpaid commission, tip and adjustment earned up to the end of the month as paid out by that payslip, after checking the sums still match, and books advance recoveries. Entries earned or reversed later are picked up by the next run (a negative balance becomes a "Commission taken back" deduction). Statutory contributions are tenant rules (rate, who pays, whether commission counts), not code.
+
+**Consequences.** Simple, auditable periods and no double payment; database triggers make approved runs read-only and locked runs final. Weekly or per-branch payrolls, attendance-based pay and statutory return files are not supported yet; they can be added as new period kinds and reports without changing the ledger.
