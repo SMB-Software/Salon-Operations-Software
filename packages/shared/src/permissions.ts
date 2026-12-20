@@ -101,6 +101,31 @@ export const PERMISSION_CATALOG = [
     scope: 'TENANT',
     description: 'Cancel appointments and mark no-shows',
   },
+
+  // Tenant scope — Phase 3 sales and revenue.
+  {
+    key: 'sales.view',
+    scope: 'TENANT',
+    description: 'View invoices, payments, refunds, gift vouchers and cash drawer sessions',
+  },
+  {
+    key: 'sales.create',
+    scope: 'TENANT',
+    description: 'Check clients out: issue invoices, take payments, sell gift vouchers',
+  },
+  { key: 'sales.discount', scope: 'TENANT', description: 'Give discounts at checkout' },
+  {
+    key: 'sales.void',
+    scope: 'TENANT',
+    description: 'Void invoices (their payments are reversed)',
+  },
+  { key: 'sales.refund', scope: 'TENANT', description: 'Refund paid invoices (credit notes)' },
+  {
+    key: 'cash-drawer.manage',
+    scope: 'TENANT',
+    description: 'Open and close the cash drawer, record pay-ins and pay-outs',
+  },
+  { key: 'reports.view', scope: 'TENANT', description: 'View sales reports' },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

@@ -153,6 +153,176 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       data: { ...b, appointmentId: appointmentB.id, toStatus: 'BOOKED' },
     });
 
+    // Phase 3 tables: one row of each in business B only (an invoice and its
+    // lines in one transaction: their totals are checked at commit).
+    const businessDate = new Date(Date.UTC(2030, 0, 7));
+    await owner.documentSequence.create({
+      data: { ...b, branchId: branchB.id, documentType: 'INVOICE', lastNumber: 1 },
+    });
+    const vatB = await owner.taxRate.create({ data: { ...b, name: 'VAT', rate: '10' } });
+    const cardB = await owner.paymentMethod.create({ data: { ...b, name: 'Card', type: 'CARD' } });
+    const cashB = await owner.paymentMethod.create({ data: { ...b, name: 'Cash', type: 'CASH' } });
+    const drawerB = await owner.cashDrawerSession.create({
+      data: { ...b, branchId: branchB.id, businessDate, openingFloat: '1000' },
+    });
+    await owner.cashDrawerMovement.create({
+      data: { ...b, sessionId: drawerB.id, type: 'PAY_IN', amount: '10', reason: 'Change' },
+    });
+    await owner.$transaction(async (tx) => {
+      const invoice = await tx.invoice.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          sequenceNumber: 1,
+          number: 'INV-B1-000001',
+          customerId: customerB.id,
+          currencyCode: 'LKR',
+          pricesIncludeTax: false,
+          subtotal: '150',
+          discountTotal: '0',
+          netTotal: '150',
+          serviceChargeTotal: '0',
+          taxTotal: '10',
+          total: '160',
+          tipTotal: '5',
+          businessDate,
+        },
+      });
+      const line = await tx.invoiceItem.create({
+        data: {
+          ...b,
+          invoiceId: invoice.id,
+          sortOrder: 0,
+          type: 'SERVICE',
+          serviceId: serviceB.id,
+          employeeId: employeeB.id,
+          description: 'B cut',
+          quantity: '1',
+          unitPrice: '100',
+          discountAmount: '0',
+          netAmount: '100',
+          serviceChargeAmount: '0',
+          taxAmount: '10',
+          lineTotal: '110',
+        },
+      });
+      const voucherLine = await tx.invoiceItem.create({
+        data: {
+          ...b,
+          invoiceId: invoice.id,
+          sortOrder: 1,
+          type: 'GIFT_VOUCHER',
+          description: 'Gift voucher',
+          quantity: '1',
+          unitPrice: '50',
+          discountAmount: '0',
+          netAmount: '50',
+          serviceChargeAmount: '0',
+          taxAmount: '0',
+          lineTotal: '50',
+        },
+      });
+      await tx.invoiceTax.create({
+        data: {
+          ...b,
+          invoiceId: invoice.id,
+          invoiceItemId: line.id,
+          taxRateId: vatB.id,
+          name: 'VAT',
+          rate: '10',
+          taxableAmount: '100',
+          amount: '10',
+        },
+      });
+      await tx.invoiceTip.create({
+        data: { ...b, invoiceId: invoice.id, employeeId: employeeB.id, amount: '5' },
+      });
+      await tx.payment.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          invoiceId: invoice.id,
+          kind: 'PAYMENT',
+          paymentMethodId: cardB.id,
+          methodType: 'CARD',
+          methodName: 'Card',
+          amount: '165',
+          businessDate,
+        },
+      });
+      const voucher = await tx.giftVoucher.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          code: 'BBBBBBBBBBBB',
+          initialAmount: '50',
+          balance: '50',
+          invoiceId: invoice.id,
+          invoiceItemId: voucherLine.id,
+        },
+      });
+      await tx.giftVoucherTransaction.create({
+        data: {
+          ...b,
+          giftVoucherId: voucher.id,
+          type: 'ISSUE',
+          amount: '50',
+          balanceAfter: '50',
+          invoiceId: invoice.id,
+        },
+      });
+      const note = await tx.creditNote.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          invoiceId: invoice.id,
+          sequenceNumber: 1,
+          number: 'CN-B1-000001',
+          reason: 'Test',
+          netTotal: '100',
+          serviceChargeTotal: '0',
+          taxTotal: '10',
+          total: '110',
+          businessDate,
+        },
+      });
+      await tx.creditNoteItem.create({
+        data: {
+          ...b,
+          creditNoteId: note.id,
+          invoiceItemId: line.id,
+          amount: '110',
+          netAmount: '100',
+          serviceChargeAmount: '0',
+          taxAmount: '10',
+        },
+      });
+      await tx.payment.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          invoiceId: invoice.id,
+          kind: 'REFUND',
+          creditNoteId: note.id,
+          paymentMethodId: cashB.id,
+          methodType: 'CASH',
+          methodName: 'Cash',
+          amount: '110',
+          cashDrawerSessionId: drawerB.id,
+          businessDate,
+        },
+      });
+      await tx.idempotencyKey.create({
+        data: {
+          ...b,
+          key: 'test-key-0001',
+          scope: 'invoice.create',
+          requestHash: '0'.repeat(64),
+          entityId: invoice.id,
+        },
+      });
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -168,6 +338,22 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 3 rows, children first.
+    await owner.idempotencyKey.deleteMany(both);
+    await owner.giftVoucherTransaction.deleteMany(both);
+    await owner.payment.deleteMany(both);
+    await owner.creditNoteItem.deleteMany(both);
+    await owner.creditNote.deleteMany(both);
+    await owner.giftVoucher.deleteMany(both);
+    await owner.invoiceTax.deleteMany(both);
+    await owner.invoiceTip.deleteMany(both);
+    await owner.invoiceItem.deleteMany(both);
+    await owner.invoice.deleteMany(both);
+    await owner.cashDrawerMovement.deleteMany(both);
+    await owner.cashDrawerSession.deleteMany(both);
+    await owner.paymentMethod.deleteMany(both);
+    await owner.taxRate.deleteMany(both);
+    await owner.documentSequence.deleteMany(both);
     // Phase 2 rows, children first.
     await owner.appointmentStatusHistory.deleteMany(both);
     await owner.appointmentLine.deleteMany(both);
@@ -380,6 +566,118 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
           data: { reason: 'rewritten' },
         }),
       ).rejects.toThrow();
+    });
+  });
+
+  describe('Phase 3 tables', () => {
+    const PHASE_3 = [
+      'documentSequence',
+      'taxRate',
+      'paymentMethod',
+      'idempotencyKey',
+      'invoice',
+      'invoiceItem',
+      'invoiceTax',
+      'invoiceTip',
+      'payment',
+      'creditNote',
+      'creditNoteItem',
+      'giftVoucher',
+      'giftVoucherTransaction',
+      'cashDrawerSession',
+      'cashDrawerMovement',
+    ] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_3)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        invoices: (await tx.invoice.updateMany({ data: { status: 'VOID' } })).count,
+        vouchers: (await tx.giftVoucher.updateMany({ data: { balance: 0 } })).count,
+        drawers: (await tx.cashDrawerSession.updateMany({ data: { closeNote: 'x' } })).count,
+        rates: (await tx.taxRate.updateMany({ data: { rate: '0' } })).count,
+      }));
+      expect(touched).toEqual({ invoices: 0, vouchers: 0, drawers: 0, rates: 0 });
+    });
+
+    it('never lets the app role delete or rewrite financial rows', async () => {
+      await expect(app.withTenant(tenantB, (tx) => tx.invoice.deleteMany({}))).rejects.toThrow();
+      await expect(app.withTenant(tenantB, (tx) => tx.payment.deleteMany({}))).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.invoiceItem.updateMany({ data: { description: 'x' } })),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.creditNote.updateMany({ data: { reason: 'x' } })),
+      ).rejects.toThrow();
+    });
+
+    it('keeps invoice lines, payments and ledgers append-only even for the owner role', async () => {
+      for (const update of [
+        owner.invoiceItem.updateMany({ where: { tenantId: tenantB }, data: { unitPrice: '1' } }),
+        owner.payment.updateMany({ where: { tenantId: tenantB }, data: { amount: '1' } }),
+        owner.giftVoucherTransaction.updateMany({
+          where: { tenantId: tenantB },
+          data: { amount: '1' },
+        }),
+        owner.invoice.updateMany({ where: { tenantId: tenantB }, data: { total: '1' } }),
+      ]) {
+        await expect(update).rejects.toThrow();
+      }
+    });
+
+    it('rejects an invoice whose totals do not match its lines', async () => {
+      const branchB = await owner.branch.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.$transaction(async (tx) => {
+          const invoice = await tx.invoice.create({
+            data: {
+              tenantId: tenantB,
+              branchId: branchB.id,
+              sequenceNumber: 2,
+              number: 'INV-B1-000002',
+              currencyCode: 'LKR',
+              pricesIncludeTax: false,
+              subtotal: '100',
+              discountTotal: '0',
+              netTotal: '100',
+              serviceChargeTotal: '0',
+              taxTotal: '0',
+              total: '100',
+              businessDate: new Date(Date.UTC(2030, 0, 7)),
+            },
+          });
+          await tx.invoiceItem.create({
+            data: {
+              tenantId: tenantB,
+              invoiceId: invoice.id,
+              sortOrder: 0,
+              type: 'CUSTOM',
+              description: 'Wrong',
+              quantity: '1',
+              unitPrice: '90',
+              discountAmount: '0',
+              netAmount: '90',
+              serviceChargeAmount: '0',
+              taxAmount: '0',
+              lineTotal: '90',
+            },
+          });
+        }),
+      ).rejects.toThrow();
+      expect(await owner.invoice.count({ where: { number: 'INV-B1-000002' } })).toBe(0);
     });
   });
 });

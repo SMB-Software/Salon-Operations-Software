@@ -61,7 +61,7 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 - **Branch access** = all branches, or the `membership_branches` list ([05-multi-tenancy-design.md](05-multi-tenancy-design.md#branch-level-access)).
 - **Platform roles**: `users.platform_role` (`SUPER_ADMIN`, `PLATFORM_ADMIN`) map to platform permissions in code. They grant access to platform endpoints (`/platform/...`), **not** to tenant data.
 
-### Default role → permission matrix (Phase 1 and 2 catalog)
+### Default role → permission matrix (Phase 1–3 catalog)
 
 | Permission            | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
 | --------------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
@@ -89,8 +89,18 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 | appointments.create   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
 | appointments.update   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
 | appointments.cancel   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| **Phase 3**           |       |       |            |           |            |            |           |
+| sales.view            |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| sales.create          |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| sales.discount        |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| sales.void            |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| sales.refund          |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| cash-drawer.manage    |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| reports.view          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
 
-Each later phase adds its module's keys and extends this matrix. Examples still to come: `invoices.create|void`, `payments.process|refund`, `commissions.view-own|view|manage`, `inventory.manage`, `reports.financial.view`.
+Phase 3 keys: `sales.create` checks out and takes payments; `sales.discount` is needed for any discount (the reason is audited); `sales.void` and `sales.refund` are separate so a business can let managers refund but not void; `cash-drawer.manage` opens, moves and closes the drawer; `reports.view` reads the sales reports. Tax rates and payment methods are business settings (`settings.view` / `settings.manage`). The migration grants the new keys to existing system roles, so businesses created before Phase 3 get them too.
+
+Each later phase adds its module's keys and extends this matrix. Examples still to come: `commissions.view-own|view|manage`, `inventory.manage`, `reports.financial.view`.
 
 ### Enforcement in the API
 

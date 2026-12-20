@@ -103,3 +103,19 @@ Format: context → decision → consequences. Status is _Accepted_ unless noted
 **Decision.** Removed `@nestjs/observe` and `@nestjs/mau`; `@scarf/scarf`'s install script is not allow-listed. Observability is chosen deliberately at deploy time ([17](17-deployment-strategy.md)).
 
 **Consequences.** No data leaves the system without an explicit decision.
+
+## ADR-014: The POS degrades gracefully offline; it does not sell offline
+
+**Context.** G-9: power and network outages happen, and the till is the screen that must keep working. Real offline selling means a local database in the browser, numbers issued while disconnected and a sync that resolves conflicts, while the acceptance criteria demand gap-free numbers per branch and invoices that can't change once issued.
+
+**Decision.** Degrade gracefully. Invoices are only issued by the server, in one transaction that takes the next number. The browser prices the cart with the same engine as the server (`priceInvoice` in `@salon/shared`) and sends the total it showed as `expectedTotal`, so a mismatch is a 409 `TOTAL_CHANGED`, never a silent different charge. Every money-moving POST carries an `Idempotency-Key` generated once per attempt, so retrying after a dropped connection returns the original invoice or payment instead of a second one. Receipts print from the browser. During an outage the salon writes a paper bill and enters the sale when the connection returns.
+
+**Consequences.** One source of truth for numbers and totals; no sync or conflict code. A long outage stops card and invoice records until the network returns, which salons already handle with paper. Revisit with usage data: if outages are frequent, the next step is a queued checkout with server-assigned numbers on replay, not numbers issued offline.
+
+## ADR-015: Receipts print from the browser; no server PDFs yet
+
+**Context.** Phase 3 asked for "invoice PDF/print". Server-side PDFs need a rendering engine (headless browser or PDF library), fonts for Sinhala and Tamil, and storage or on-the-fly generation.
+
+**Decision.** A print-only route (`/sales/invoices/[id]/receipt`, outside the app shell) renders the receipt from `GET /sales/invoices/:id/receipt` with print CSS that hides everything but the receipt and fills the paper's width, so it prints on receipt printers and A4 alike. Customers who want a file use the browser's "Save as PDF".
+
+**Consequences.** No new infrastructure, and the receipt uses the same fonts and formatting as the app. Emailing or WhatsApp-ing an invoice (Phase 8) will need a server PDF; that is when the engine is chosen.

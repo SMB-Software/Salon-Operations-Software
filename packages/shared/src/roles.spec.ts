@@ -60,3 +60,33 @@ describe('Phase 2 role grants', () => {
     expect(grants('beautician')).not.toContain('customers.view');
   });
 });
+
+describe('Phase 3 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+
+  it('lets the front desk check out and run the drawer, but not void or refund', () => {
+    expect(grants('receptionist')).toEqual(
+      expect.arrayContaining(['sales.view', 'sales.create', 'cash-drawer.manage']),
+    );
+    for (const key of ['sales.discount', 'sales.void', 'sales.refund', 'reports.view']) {
+      expect(grants('receptionist')).not.toContain(key);
+    }
+  });
+
+  it('gives managers the corrections and the reports', () => {
+    for (const role of ['business-admin', 'branch-manager']) {
+      expect(grants(role)).toEqual(
+        expect.arrayContaining(['sales.discount', 'sales.void', 'sales.refund', 'reports.view']),
+      );
+    }
+  });
+
+  it('lets accountants read sales but not sell', () => {
+    expect(grants('accountant')).toEqual(expect.arrayContaining(['sales.view', 'reports.view']));
+    expect(grants('accountant')).not.toContain('sales.create');
+    expect(grants('beautician').some((k) => k.startsWith('sales.'))).toBe(false);
+  });
+});

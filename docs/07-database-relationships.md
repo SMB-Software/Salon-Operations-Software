@@ -161,9 +161,52 @@ erDiagram
 | services → category                                                    | RESTRICT  | Deleting a category un-categorises its services first (in the service) |
 | employee → user (login)                                                | SET NULL  | A deleted login leaves the staff profile                               |
 
-## Target domain model (Phases 3–6, planned)
+## Phase 3: implemented schema
 
-A planning diagram for the parts not yet implemented (the Phase 2 part above is built). Every entity carries `tenant_id`; most carry `branch_id`.
+Composite `(tenant_id, …)` keys as before. Financial rows are never deleted by the app, so every relationship into them is `RESTRICT`.
+
+```mermaid
+erDiagram
+    branches ||--o{ document_sequences : numbers
+    branches ||--o{ invoices : issues
+    customers |o--o{ invoices : "billed to"
+    appointments |o--o{ invoices : "checked out by (one live)"
+    invoices ||--|{ invoice_items : lines
+    services |o--o{ invoice_items : "sold as"
+    appointment_services |o--o{ invoice_items : "billed as"
+    employees |o--o{ invoice_items : performed
+    invoice_items ||--o{ invoice_taxes : taxed
+    tax_rates ||--o{ invoice_taxes : "copied from"
+    invoices ||--o{ invoice_tips : tips
+    employees ||--o{ invoice_tips : receives
+    invoices ||--o{ payments : "paid / refunded"
+    payment_methods ||--o{ payments : via
+    payments |o--o| payments : "reversed by"
+    invoices ||--o{ credit_notes : "corrected by"
+    credit_notes ||--|{ credit_note_items : lines
+    invoice_items ||--o{ credit_note_items : credits
+    credit_notes ||--o{ payments : "paid out by"
+    invoice_items |o--o| gift_vouchers : sells
+    customers |o--o{ gift_vouchers : bought
+    gift_vouchers ||--o{ gift_voucher_transactions : ledger
+    gift_vouchers |o--o{ payments : "pays with"
+    branches ||--o{ cash_drawer_sessions : "cash drawer"
+    cash_drawer_sessions ||--o{ cash_drawer_movements : "cash in / out"
+    cash_drawer_sessions |o--o{ payments : "cash in drawer"
+```
+
+### Referential actions (Phase 3)
+
+| Relationship                                                                       | On delete | Reason                                                          |
+| ---------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------- |
+| everything into invoices, items, payments, credit notes, vouchers, drawer sessions | RESTRICT  | Financial history is permanent (corrections are new rows)       |
+| invoices → customer, appointment; items → service, appointment line, employee      | RESTRICT  | Clients, services and staff are soft-deleted; history stays     |
+| invoice taxes → tax rate; payments → payment method                                | RESTRICT  | Rates and methods are deactivated, not deleted                  |
+| document sequences, tax rates, payment methods, idempotency keys → tenant / branch | RESTRICT  | Branches and businesses with sales are deactivated, not deleted |
+
+## Target domain model (Phases 4–6, planned)
+
+A planning diagram for the parts not yet implemented (Phases 2 and 3 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
 
 ```mermaid
 erDiagram

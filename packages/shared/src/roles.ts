@@ -48,6 +48,21 @@ const FRONT_DESK = [
   'appointments.cancel',
 ] as const satisfies readonly PermissionKey[];
 
+/** Phase 3 checkout at the front desk: bill, take payments, run the cash drawer. */
+const CHECKOUT = [
+  'sales.view',
+  'sales.create',
+  'cash-drawer.manage',
+] as const satisfies readonly PermissionKey[];
+
+/** Phase 3 corrections and figures, for managers: discounts, voids, refunds, reports. */
+const SALES_CONTROL = [
+  'sales.discount',
+  'sales.void',
+  'sales.refund',
+  'reports.view',
+] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -74,6 +89,8 @@ export const SYSTEM_TENANT_ROLES = [
       'customers.merge',
       'employees.manage',
       'services.manage',
+      ...CHECKOUT,
+      ...SALES_CONTROL,
     ],
     allBranchesByDefault: true,
   },
@@ -90,6 +107,8 @@ export const SYSTEM_TENANT_ROLES = [
       ...FRONT_DESK,
       'customers.merge',
       'employees.manage',
+      ...CHECKOUT,
+      ...SALES_CONTROL,
     ],
     allBranchesByDefault: false,
   },
@@ -97,7 +116,7 @@ export const SYSTEM_TENANT_ROLES = [
     key: 'receptionist',
     name: 'Receptionist',
     description: 'Front desk: bookings, check-in and billing at assigned branches.',
-    permissions: ['dashboard.view', 'branches.view', ...FRONT_DESK],
+    permissions: ['dashboard.view', 'branches.view', ...FRONT_DESK, ...CHECKOUT],
     allBranchesByDefault: false,
   },
   {
@@ -120,6 +139,8 @@ export const SYSTEM_TENANT_ROLES = [
       'employees.view',
       'services.view',
       'appointments.view',
+      'sales.view',
+      'reports.view',
     ],
     allBranchesByDefault: true,
   },

@@ -18,6 +18,8 @@ import { EmployeesModule } from './modules/employees/employees.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
+import { ReportsModule } from './modules/reports/reports.module.js';
+import { SalesModule } from './modules/sales/sales.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
 import { UsersModule } from './modules/users/users.module.js';
@@ -54,6 +56,8 @@ import { UsersModule } from './modules/users/users.module.js';
     ServicesModule,
     EmployeesModule,
     AppointmentsModule,
+    SalesModule,
+    ReportsModule,
     HealthModule,
   ],
   providers: [

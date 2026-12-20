@@ -4,7 +4,7 @@ import { RequestContext } from '../../common/context/request-context.js';
 import { PaginatedResult } from '../../common/dto/pagination.dto.js';
 import { businessRule, conflict } from '../../common/errors/reasoned.exception.js';
 import { PrismaService } from '../../database/prisma.service.js';
-import { type Branch, Prisma } from '../../generated/prisma/client.js';
+import { type Branch, type BranchSetting, Prisma } from '../../generated/prisma/client.js';
 import { diffSnapshots } from '../audit/audit-snapshot.js';
 import { type AuditActor, AuditService } from '../audit/audit.service.js';
 import type {
@@ -179,6 +179,13 @@ export class BranchesService {
       ...branch,
       effectiveTimezone: branch.timezone ?? RequestContext.requireTenantRegion().timezone,
     };
+  }
+
+  /** The branch's setting overrides (null: none), in the caller's transaction. */
+  settingsFor(tx: Tx, branchId: string): Promise<BranchSetting | null> {
+    return tx.branchSetting.findUnique({
+      where: { tenantId_branchId: { tenantId: RequestContext.requireTenantId(), branchId } },
+    });
   }
 
   /** 422 unless every id is a live branch of the tenant (used for member branch access). */

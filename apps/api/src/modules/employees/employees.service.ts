@@ -318,6 +318,23 @@ export class EmployeesService {
     });
   }
 
+  /**
+   * Names of staff members credited at checkout (services performed, tips),
+   * active or not. 422 UNKNOWN_EMPLOYEE when any id isn't a live profile.
+   */
+  async namesFor(tx: Tx, ids: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)];
+    if (!unique.length) return new Map();
+    const rows = await tx.employee.findMany({
+      where: { id: { in: unique }, tenantId: RequestContext.requireTenantId(), deletedAt: null },
+      select: { id: true, fullName: true },
+    });
+    if (rows.length !== unique.length) {
+      throw businessRule('UNKNOWN_EMPLOYEE', 'One or more staff members do not exist');
+    }
+    return new Map(rows.map((r) => [r.id, r.fullName]));
+  }
+
   /** 404 for unknown, deleted, other-tenant and inaccessible employees alike. */
   async find(tx: Tx, id: string): Promise<EmployeeWithSkills> {
     const employee = await tx.employee.findFirst({

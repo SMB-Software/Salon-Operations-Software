@@ -1,7 +1,7 @@
 'use client';
 
 import type { PermissionKey } from '@salon/shared';
-import { Building2, History, MapPin, ShieldCheck, Users } from 'lucide-react';
+import { Building2, History, MapPin, Percent, ShieldCheck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -10,6 +10,7 @@ import { useSessionPermissions } from '@/stores/session-store';
 const sections: { href: string; title: string; icon: typeof Users; permission: PermissionKey }[] = [
   { href: '/settings/business', title: 'Business', icon: Building2, permission: 'settings.view' },
   { href: '/settings/branches', title: 'Branches', icon: MapPin, permission: 'branches.view' },
+  { href: '/settings/sales', title: 'Sales', icon: Percent, permission: 'settings.view' },
   { href: '/settings/team', title: 'Team', icon: Users, permission: 'users.view' },
   { href: '/settings/roles', title: 'Roles', icon: ShieldCheck, permission: 'roles.view' },
   { href: '/settings/audit-log', title: 'Audit log', icon: History, permission: 'audit-logs.view' },

@@ -9,7 +9,7 @@ import {
   toZonedParts,
   zonedTimeToUtc,
 } from '@salon/shared';
-import { Loader2, TriangleAlert } from 'lucide-react';
+import { CreditCard, Loader2, ReceiptText, TriangleAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -31,6 +31,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { usePhoneFormatter } from '@/features/customers/components/customer-form';
 import { TIME_OPTIONS } from '@/features/employees/lib/time-options';
+import { useInvoices } from '@/features/sales/api/use-sales';
 import { ApiError } from '@/lib/api-client';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { errorMessage } from '@/lib/form-errors';
@@ -43,6 +44,9 @@ import {
   useSetAppointmentStatus,
 } from '../api/use-appointments';
 import { AppointmentStatusBadge } from './appointment-status';
+
+/** Statuses that can be checked out at the point of sale. */
+const CHECKOUT_READY: readonly AppointmentStatus[] = ['CHECKED_IN', 'IN_SERVICE', 'COMPLETED'];
 
 const OVERRIDABLE = new Set(['BRANCH_CLOSED', 'OUTSIDE_BUSINESS_HOURS', 'EMPLOYEE_NOT_WORKING']);
 
@@ -103,6 +107,15 @@ function Details({
   const phone = usePhoneFormatter();
   const canUpdate = usePermission('appointments.update');
   const canCancel = usePermission('appointments.cancel');
+  const canSell = usePermission('sales.create');
+  const canSeeSales = usePermission('sales.view');
+  const ready = CHECKOUT_READY.includes(a.status);
+  // The visit's live invoice, if it was already checked out.
+  const billed = useInvoices(
+    { appointmentId: a.id, status: ['ISSUED', 'PAID'], pageSize: 1 },
+    { enabled: ready && canSeeSales },
+  );
+  const invoice = billed.data?.items[0];
   const setStatus = useSetAppointmentStatus();
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
@@ -182,6 +195,26 @@ function Details({
       )}
       {a.cancellationReason && (
         <p className="text-sm text-muted-foreground">Cancelled: {a.cancellationReason}</p>
+      )}
+
+      {invoice ? (
+        <Button variant="outline" asChild>
+          <Link href={`/sales/invoices/${invoice.id}`}>
+            <ReceiptText aria-hidden />
+            Invoice {invoice.number}
+          </Link>
+        </Button>
+      ) : (
+        ready &&
+        canSell &&
+        (!canSeeSales || billed.isSuccess) && (
+          <Button asChild>
+            <Link href={`/pos?appointment=${a.id}`}>
+              <CreditCard aria-hidden />
+              Check out
+            </Link>
+          </Button>
+        )
       )}
 
       {actions.length > 0 && (

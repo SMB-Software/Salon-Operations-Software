@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { BusinessSettings, TenantProfile } from '@salon/shared';
 import { RequestContext } from '../../common/context/request-context.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import type { BusinessSetting, Prisma, Tenant } from '../../generated/prisma/client.js';
 import { diffSnapshots } from '../audit/audit-snapshot.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { UpdateBusinessSettingsDto, UpdateTenantProfileDto } from './dto/tenant.dto.js';
@@ -42,6 +43,35 @@ export class TenantsService {
       }
       return toTenantProfile(updated);
     });
+  }
+
+  /** The business's currency (ISO 4217), for reports. */
+  async currencyCode(tx: Prisma.TransactionClient): Promise<string> {
+    const tenant = await tx.tenant.findUnique({
+      where: { id: RequestContext.requireTenantId() },
+      select: { currencyCode: true },
+    });
+    if (!tenant) throw new NotFoundException('Business not found');
+    return tenant.currencyCode;
+  }
+
+  /**
+   * The active business and its settings inside the caller's transaction, for
+   * other modules (checkout pricing, receipts). Creates missing settings the
+   * same way getSettings() does.
+   */
+  async forDocuments(
+    tx: Prisma.TransactionClient,
+  ): Promise<{ tenant: Tenant; settings: BusinessSetting }> {
+    const tenantId = RequestContext.requireTenantId();
+    const tenant = await tx.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Business not found');
+    const settings = await tx.businessSetting.upsert({
+      where: { tenantId },
+      create: { tenantId },
+      update: {},
+    });
+    return { tenant, settings };
   }
 
   getSettings(): Promise<BusinessSettings> {

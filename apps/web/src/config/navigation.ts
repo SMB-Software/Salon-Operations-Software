@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   UserRound,
   Users,
+  Wallet,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -39,7 +40,7 @@ export interface NavGroup {
 }
 
 /** The phase whose modules are currently live. Bump as phases ship. */
-export const CURRENT_PHASE = 2;
+export const CURRENT_PHASE = 3;
 
 export const navigation: NavGroup[] = [
   {
@@ -70,7 +71,23 @@ export const navigation: NavGroup[] = [
         permission: 'customers.view',
         phase: 2,
       },
-      { title: 'Point of sale', key: 'pos', href: '/pos', icon: CreditCard, phase: 3 },
+      {
+        title: 'Point of sale',
+        key: 'pos',
+        href: '/pos',
+        icon: CreditCard,
+        permission: 'sales.create',
+        phase: 3,
+      },
+      {
+        title: 'Sales',
+        key: 'sales',
+        href: '/sales',
+        icon: Wallet,
+        // The cash drawer is under Sales: receptionists hold cash-drawer.manage.
+        permission: ['sales.view', 'cash-drawer.manage'],
+        phase: 3,
+      },
     ],
   },
   {
@@ -97,7 +114,15 @@ export const navigation: NavGroup[] = [
       { title: 'Packages', key: 'packages', href: '/packages', icon: Gift, phase: 5 },
       { title: 'Inventory', key: 'inventory', href: '/inventory', icon: Boxes, phase: 6 },
       { title: 'Expenses', key: 'expenses', href: '/expenses', icon: Receipt, phase: 7 },
-      { title: 'Reports', key: 'reports', href: '/reports', icon: BarChart3, phase: 7 },
+      {
+        title: 'Reports',
+        key: 'reports',
+        href: '/reports',
+        icon: BarChart3,
+        permission: 'reports.view',
+        // Daily sales from Phase 3; the full report set arrives in Phase 7.
+        phase: 3,
+      },
       { title: 'Marketing', key: 'marketing', href: '/marketing', icon: Megaphone, phase: 8 },
     ],
   },

@@ -127,3 +127,17 @@
     font-feature-settings: 'cv11', 'ss01';
   }
 }
+
+/* Printed documents (receipts, G-14): browser print, 80 mm thermal or A4. */
+@media print {
+  @page {
+    margin: 6mm;
+  }
+  body {
+    @apply bg-transparent text-foreground;
+  }
+  .receipt {
+    @apply text-foreground;
+    font-size: 11pt;
+  }
+}

@@ -42,6 +42,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { AppointmentStatusBadge } from '@/features/appointments/components/appointment-status';
+import { CustomerInvoices } from '@/features/sales/components/customer-invoices';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { errorMessage } from '@/lib/form-errors';
 import { useFormatContext } from '@/lib/session';
@@ -64,6 +65,7 @@ export function CustomerProfile({ id }: { id: string }) {
   const customer = useCustomer(id);
   const canManage = usePermission('customers.manage');
   const canMerge = usePermission('customers.merge');
+  const canSeeSales = usePermission('sales.view');
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -146,12 +148,18 @@ export function CustomerProfile({ id }: { id: string }) {
       <Tabs defaultValue="history">
         <TabsList>
           <TabsTrigger value="history">Appointments</TabsTrigger>
+          {canSeeSales && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
           <TabsTrigger value="notes">Notes</TabsTrigger>
           <TabsTrigger value="details">Details</TabsTrigger>
         </TabsList>
         <TabsContent value="history">
           <AppointmentHistory id={id} />
         </TabsContent>
+        {canSeeSales && (
+          <TabsContent value="invoices">
+            <CustomerInvoices customerId={id} />
+          </TabsContent>
+        )}
         <TabsContent value="notes">
           <Notes customerId={id} canWrite={canManage} />
         </TabsContent>

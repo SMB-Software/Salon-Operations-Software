@@ -3,6 +3,7 @@
 import { localDate, zonedTimeToUtc } from '@salon/shared';
 import type { Appointment, BranchOption } from '@salon/shared';
 import {
+  Banknote,
   CalendarCheck,
   CalendarDays,
   CalendarOff,
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AppointmentStatusBadge } from '@/features/appointments/components/appointment-status';
+import { useDailySales } from '@/features/sales/api/use-sales';
 import { formatDateTime, formatMoney, type FormatContext } from '@/lib/format';
 import { useFormatContext } from '@/lib/session';
 import { usePermission, useSessionStore } from '@/stores/session-store';
@@ -92,6 +94,7 @@ function Today({
   const canViewOwn = usePermission('appointments.view-own');
   const canViewClients = usePermission('customers.view');
   const canViewStaff = usePermission('employees.view');
+  const canViewSales = usePermission('reports.view');
   const canSeeSchedule = canViewAll || canViewOwn;
 
   // Each branch's own "today", in its own time zone.
@@ -104,6 +107,10 @@ function Today({
   const today = localDate(now, ctx.timeZone);
   const monthStart = zonedTimeToUtc(`${today.slice(0, 7)}-01`, 0, ctx.timeZone).toISOString();
   const newClients = useNewClientCount(monthStart, canViewClients);
+  const takings = useDailySales(
+    { branchId: branches.length === 1 ? branches[0]!.id : undefined, from: today, to: today },
+    { enabled: canViewSales },
+  );
 
   const summary = feed.calendars
     ? summariseToday(
@@ -130,7 +137,24 @@ function Today({
         label="Booked today"
         icon={Wallet}
         value={summary ? formatMoney(summary.bookedValue, ctx, { wholeUnits: true }) : null}
-        hint="Service prices booked. Takings arrive with Point of sale."
+        hint="Service prices of today's bookings"
+      />
+    ),
+    canViewSales && (
+      <StatCard
+        key="takings"
+        label="Takings today"
+        icon={Banknote}
+        value={
+          takings.data
+            ? formatMoney(takings.data.totals.collected, ctx, { wholeUnits: true })
+            : null
+        }
+        hint={
+          takings.data
+            ? `${takings.data.totals.invoiceCount} invoices · net sales ${formatMoney(takings.data.totals.netSales, ctx, { wholeUnits: true })}`
+            : undefined
+        }
       />
     ),
     canViewClients && (

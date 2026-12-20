@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS for beauty salons, spas, bridal and nail studios: appointments, clients, staff, POS, commissions, packages, inventory and reporting. Each business (tenant) gets isolated data, its own branches, roles and settings. The first market is Sri Lanka (LKR, Asia/Colombo, English/Sinhala/Tamil), all configurable per tenant.
 
-> **Status: Phase 2 (core salon operations) complete.** On top of the Phase 1 platform (sign-in, onboarding, branches, team and roles, audit log, tenant isolation by row-level security): clients with notes, consent and merge; staff with working hours, leave, rosters and attendance; the service catalogue with branch prices and rooms/equipment; and the front-desk calendar with quick booking, walk-ins, drag-to-reschedule and a database-enforced guarantee against double booking. Sales and checkout come in Phase 3. See the [roadmap](docs/15-development-roadmap.md).
+> **Status: Phase 3 (sales & revenue) complete.** A tablet-first point of sale checks out appointments and walk-ins with service charge, taxes, discounts, tips and split payments; invoices are numbered gap-free per branch and cannot be changed once issued (enforced by the database), with voids, refunds by credit note, printable receipts, gift vouchers, a cash drawer with day-end close and a daily sales report. On top of Phases 1 and 2: the platform (sign-in, onboarding, branches, team and roles, audit log, tenant isolation by row-level security); clients with notes, consent and merge; staff with working hours, leave, rosters and attendance; the service catalogue with branch prices and rooms/equipment; and the front-desk calendar with quick booking, walk-ins, drag-to-reschedule and a database-enforced guarantee against double booking. Employee commission comes in Phase 4. See the [roadmap](docs/15-development-roadmap.md).
 
 ## Stack
 
@@ -111,7 +111,7 @@ pnpm --filter @salon/api platform:grant you@example.com SUPER_ADMIN
 | `pnpm db:generate` · `db:validate` · `db:migrate` · `db:deploy` · `db:seed` · `db:studio` | Prisma                                                                                                                                                                 |
 | `pnpm docker:up` / `docker:down`                                                          | Local PostgreSQL (add `--profile mail` to `docker compose` for Mailpit)                                                                                                |
 
-Browser tests: `pnpm --filter @salon/web exec playwright install chromium` once, then `pnpm --filter @salon/web test:e2e`. The Phase 1 journey and the Phase 2 booking flow also need the API (with `MAIL_TRANSPORT=smtp`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`) and Mailpit running; enable them with `E2E_JOURNEY=1`.
+Browser tests: `pnpm --filter @salon/web exec playwright install chromium` once, then `pnpm --filter @salon/web test:e2e`. The Phase 1 journey, the Phase 2 booking flow and the Phase 3 POS checkout also need the API (with `MAIL_TRANSPORT=smtp`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`) and Mailpit running; enable them with `E2E_JOURNEY=1`.
 
 ## Documentation
 

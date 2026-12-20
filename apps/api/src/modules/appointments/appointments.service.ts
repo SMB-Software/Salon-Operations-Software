@@ -64,6 +64,9 @@ interface PlannedLine {
   price: Prisma.Decimal;
 }
 
+/** Statuses an appointment can be checked out from (Phase 3). */
+const CHECKOUT_STATUSES: readonly AppointmentStatus[] = ['CHECKED_IN', 'IN_SERVICE', 'COMPLETED'];
+
 const STATUS_LABEL: Record<AppointmentStatus, string> = {
   BOOKED: 'booked',
   CONFIRMED: 'confirmed',
@@ -538,6 +541,77 @@ export class AppointmentsService implements OnModuleInit {
       if (to === 'CANCELLED') this.emit(APPOINTMENT_EVENTS.cancelled, result, from);
     }
     return toAppointmentDto(result);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Checkout (Phase 3): called by the sales module inside its transaction
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Locks an appointment for checkout: visible to the caller, at a branch they
+   * can act in, and checked in, in service or completed. 404 / 409.
+   */
+  async lockForCheckout(tx: Tx, id: string): Promise<AppointmentRow> {
+    const row = await this.lock(tx, id);
+    if (!CHECKOUT_STATUSES.includes(row.status)) {
+      throw conflict(
+        'NOT_READY_FOR_CHECKOUT',
+        `A ${STATUS_LABEL[row.status]} appointment can't be checked out. Check the client in first.`,
+      );
+    }
+    return row;
+  }
+
+  /**
+   * Marks a checked-out appointment completed (if it isn't yet) with its
+   * history and audit entry. Returns the event to emit once the caller's
+   * transaction has committed.
+   */
+  async completeForCheckout(tx: Tx, row: AppointmentRow): Promise<() => void> {
+    if (row.status === 'COMPLETED') return () => undefined;
+    const now = new Date();
+    await tx.appointment.update({
+      where: { id: row.id },
+      data: { status: 'COMPLETED', completedAt: now, checkedInAt: row.checkedInAt ?? now },
+    });
+    await this.recordStatus(tx, row.id, row.status, 'COMPLETED', 'Checked out');
+    await this.audit.record(tx, {
+      action: 'appointment.status-changed',
+      entityType: 'appointment',
+      entityId: row.id,
+      before: { status: row.status },
+      after: { status: 'COMPLETED' },
+      metadata: { reason: 'Checked out' },
+    });
+    const after = await this.find(tx, row.id);
+    return () => this.emit(APPOINTMENT_EVENTS.statusChanged, after, row.status);
+  }
+
+  /**
+   * Appointments at a branch on a local date that are waiting at the till:
+   * checked in, in service or completed. The caller drops those already billed.
+   */
+  async checkoutCandidates(
+    tx: Tx,
+    branchId: string,
+    date: string,
+    timeZone: string,
+  ): Promise<AppointmentRow[]> {
+    const day = localDayInterval(date, timeZone);
+    return tx.appointment.findMany({
+      where: {
+        AND: [
+          await this.visibility(tx),
+          {
+            branchId,
+            status: { in: [...CHECKOUT_STATUSES] },
+            startsAt: { gte: day.start, lt: day.end },
+          },
+        ],
+      },
+      include: APPOINTMENT_INCLUDE,
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
   }
 
   // ---------------------------------------------------------------------------

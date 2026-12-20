@@ -26,14 +26,17 @@ describe('navigation', () => {
     expect(titles(['platform.tenants.view'])).toContain('Platform');
   });
 
-  it('marks Phase 0–2 modules as available', () => {
+  it('marks Phase 0–3 modules as available', () => {
     const available = navigation.flatMap((g) => g.items).filter(isAvailable);
     expect(available.map((i) => i.href)).toEqual([
       '/dashboard',
       '/appointments',
       '/customers',
+      '/pos',
+      '/sales',
       '/services',
       '/employees',
+      '/reports',
       '/settings',
       '/platform/tenants',
     ]);

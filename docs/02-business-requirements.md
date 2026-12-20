@@ -90,38 +90,38 @@ This document records what the product must do, the business rules that shape th
 
 ## 10. Non-functional requirements
 
-| ID    | Requirement                                                                                                                                                         |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| NFR-1 | **Security**: OWASP ASVS level 2 as the target. See [13-security-guidelines.md](13-security-guidelines.md).                                                         |
-| NFR-2 | **Isolation**: tenant isolation enforced in the database (RLS), not only in application code.                                                                       |
-| NFR-3 | **Performance**: front-desk actions (customer search, booking, checkout) respond in < 300 ms p95 at the API for a tenant with 100k customers.                       |
-| NFR-4 | **Availability**: 99.5% monthly in early production; daily backups with point-in-time recovery (Supabase PITR add-on when revenue justifies it).                    |
-| NFR-5 | **Responsiveness**: usable on phone (360 px), tablet and desktop. Front desk is optimised for tablet/desktop.                                                       |
-| NFR-6 | **Connectivity**: tolerate slow mobile networks (small payloads, pagination, optimistic UI where safe). Full offline POS is out of scope until validated (see G-9). |
-| NFR-7 | **Auditability**: financial and access-control changes are traceable to a user and request.                                                                         |
-| NFR-8 | **Data protection**: comply with Sri Lanka's Personal Data Protection Act No. 9 of 2022 (consent, purpose limitation, access/erasure requests, breach handling).    |
+| ID    | Requirement                                                                                                                                                                                           |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NFR-1 | **Security**: OWASP ASVS level 2 as the target. See [13-security-guidelines.md](13-security-guidelines.md).                                                                                           |
+| NFR-2 | **Isolation**: tenant isolation enforced in the database (RLS), not only in application code.                                                                                                         |
+| NFR-3 | **Performance**: front-desk actions (customer search, booking, checkout) respond in < 300 ms p95 at the API for a tenant with 100k customers.                                                         |
+| NFR-4 | **Availability**: 99.5% monthly in early production; daily backups with point-in-time recovery (Supabase PITR add-on when revenue justifies it).                                                      |
+| NFR-5 | **Responsiveness**: usable on phone (360 px), tablet and desktop. Front desk is optimised for tablet/desktop.                                                                                         |
+| NFR-6 | **Connectivity**: tolerate slow mobile networks (small payloads, pagination, optimistic UI where safe). Full offline POS is out of scope until validated: the POS degrades gracefully (G-9, ADR-014). |
+| NFR-7 | **Auditability**: financial and access-control changes are traceable to a user and request.                                                                                                           |
+| NFR-8 | **Data protection**: comply with Sri Lanka's Personal Data Protection Act No. 9 of 2022 (consent, purpose limitation, access/erasure requests, breach handling).                                      |
 
 ## 11. Gaps found in the original brief
 
 These were not in the brief and have been added to the plan. Each is assigned to a phase in the roadmap.
 
-| ID   | Gap                                                                 | Why it matters                                                                                             | Planned in                                    |
-| ---- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| G-1  | **Resources** (rooms, chairs, beds, equipment) as bookable entities | Spas and bridal studios are constrained by rooms, not only staff; double-booking a room is a real failure. | Phase 2                                       |
-| G-2  | **Business hours, holidays and closures** per branch                | Booking availability needs them.                                                                           | Phase 2                                       |
-| G-3  | **Gift vouchers**                                                   | Common salon revenue line; it is a liability until redeemed.                                               | Phase 3                                       |
-| G-4  | **Cash drawer / shift close**                                       | Cash-heavy market; theft and error control.                                                                | Phase 3                                       |
-| G-5  | **Refunds, voids and credit notes**                                 | Required for immutable financial records.                                                                  | Phase 3                                       |
-| G-6  | **Platform support access** (time-boxed, audited impersonation)     | Support needs to see tenant data without becoming a standing backdoor.                                     | Phase 1 (design), Phase 9 (tooling)           |
-| G-7  | **Customer consent and data-subject requests**                      | PDPA compliance; marketing opt-in.                                                                         | Phase 2 (consent fields), Phase 8 (campaigns) |
-| G-8  | **Document numbering sequences** (invoice, PO, receipt)             | Gap-free per-branch numbering needs a dedicated, transaction-safe sequence table.                          | Phase 3                                       |
-| G-9  | **Offline/poor-connectivity strategy** for POS                      | Power and network outages happen; decide between "degrade gracefully" and real offline sync.               | Decision before Phase 3                       |
-| G-10 | **Tenant onboarding wizard**                                        | Creating a tenant must seed roles, a first branch and settings atomically.                                 | Phase 1                                       |
-| G-11 | **SaaS subscription plans and limits** (branches, users)            | Feature/limit gating affects module design; billing itself is Phase 9.                                     | Design in Phase 1, billing Phase 9            |
-| G-12 | **Data export and tenant offboarding**                              | Tenants must be able to leave with their data.                                                             | Phase 7                                       |
-| G-13 | **Customer merge/duplicate handling**                               | Phone-based lookup creates duplicates.                                                                     | Phase 2                                       |
-| G-14 | **Tips/gratuities**                                                 | Distinct from commission; goes to employee, not revenue.                                                   | Phase 3/4                                     |
-| G-15 | **Waitlist**                                                        | Fully booked days are common for bridal and festival seasons.                                              | Phase 9                                       |
+| ID   | Gap                                                                 | Why it matters                                                                                             | Planned in                                                            |
+| ---- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| G-1  | **Resources** (rooms, chairs, beds, equipment) as bookable entities | Spas and bridal studios are constrained by rooms, not only staff; double-booking a room is a real failure. | Phase 2                                                               |
+| G-2  | **Business hours, holidays and closures** per branch                | Booking availability needs them.                                                                           | Phase 2                                                               |
+| G-3  | **Gift vouchers**                                                   | Common salon revenue line; it is a liability until redeemed.                                               | Phase 3                                                               |
+| G-4  | **Cash drawer / shift close**                                       | Cash-heavy market; theft and error control.                                                                | Phase 3                                                               |
+| G-5  | **Refunds, voids and credit notes**                                 | Required for immutable financial records.                                                                  | Phase 3                                                               |
+| G-6  | **Platform support access** (time-boxed, audited impersonation)     | Support needs to see tenant data without becoming a standing backdoor.                                     | Phase 1 (design), Phase 9 (tooling)                                   |
+| G-7  | **Customer consent and data-subject requests**                      | PDPA compliance; marketing opt-in.                                                                         | Phase 2 (consent fields), Phase 8 (campaigns)                         |
+| G-8  | **Document numbering sequences** (invoice, PO, receipt)             | Gap-free per-branch numbering needs a dedicated, transaction-safe sequence table.                          | Phase 3                                                               |
+| G-9  | **Offline/poor-connectivity strategy** for POS                      | Power and network outages happen; decide between "degrade gracefully" and real offline sync.               | Decided: degrade gracefully ([ADR-014](20-architecture-decisions.md)) |
+| G-10 | **Tenant onboarding wizard**                                        | Creating a tenant must seed roles, a first branch and settings atomically.                                 | Phase 1                                                               |
+| G-11 | **SaaS subscription plans and limits** (branches, users)            | Feature/limit gating affects module design; billing itself is Phase 9.                                     | Design in Phase 1, billing Phase 9                                    |
+| G-12 | **Data export and tenant offboarding**                              | Tenants must be able to leave with their data.                                                             | Phase 7                                                               |
+| G-13 | **Customer merge/duplicate handling**                               | Phone-based lookup creates duplicates.                                                                     | Phase 2                                                               |
+| G-14 | **Tips/gratuities**                                                 | Distinct from commission; goes to employee, not revenue.                                                   | Phase 3/4                                                             |
+| G-15 | **Waitlist**                                                        | Fully booked days are common for bridal and festival seasons.                                              | Phase 9                                                               |
 
 ## 12. Business rules that shape the data model
 
