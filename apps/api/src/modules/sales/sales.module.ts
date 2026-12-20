@@ -18,6 +18,7 @@ import {
   InvoicesController,
   SalesSetupController,
 } from './sales.controller.js';
+import { SalesPorts } from './sales.ports.js';
 import { SalesSettingsService } from './sales-settings.service.js';
 
 /**
@@ -25,7 +26,8 @@ import { SalesSettingsService } from './sales-settings.service.js';
  * service charge, tips, gift vouchers and the cash drawer. Depends on
  * branches, tenants (business settings), customers, employees, services and
  * appointments (checkout completes the visit). Emits invoice.* domain events
- * after commit.
+ * after commit. Packages, memberships and loyalty (Phase 5) plug into checkout
+ * through SalesPorts and the settlement participants.
  */
 @Module({
   imports: [
@@ -43,6 +45,7 @@ import { SalesSettingsService } from './sales-settings.service.js';
     CashDrawerController,
   ],
   providers: [
+    SalesPorts,
     IdempotencyService,
     DocumentSequencesService,
     SalesSettingsService,
@@ -52,6 +55,6 @@ import { SalesSettingsService } from './sales-settings.service.js';
     InvoicesService,
     InvoiceCorrectionsService,
   ],
-  exports: [InvoicesService],
+  exports: [InvoicesService, SalesPorts, SalesSettingsService],
 })
 export class SalesModule {}

@@ -59,6 +59,10 @@ export interface CheckoutItemInput {
   quantity?: number;
   discount?: Discount | null;
   giftVoucher?: { expiresOn?: string | null; recipientName?: string | null };
+  /** Phase 5: a package or membership sold, or a package session used. */
+  packageId?: string;
+  membershipPlanId?: string;
+  customerPackageItemId?: string;
 }
 
 export interface PaymentInput {
@@ -228,6 +232,10 @@ function useSalesMutation<TInput, TResult>(fn: (input: TInput) => Promise<TResul
         queryClient.invalidateQueries({ queryKey: ['reports'] }),
         queryClient.invalidateQueries({ queryKey: ['appointments'] }),
         queryClient.invalidateQueries({ queryKey: ['calendar'] }),
+        // Sales sell and use packages and memberships, and move loyalty points.
+        queryClient.invalidateQueries({ queryKey: ['packages'] }),
+        queryClient.invalidateQueries({ queryKey: ['memberships'] }),
+        queryClient.invalidateQueries({ queryKey: ['loyalty'] }),
       ]);
     },
   });

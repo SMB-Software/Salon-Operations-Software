@@ -240,6 +240,9 @@ export class SalesSetupController {
   @RequirePermissions('settings.manage')
   @ApiOperation({ summary: 'Rename, reorder or deactivate a payment method' })
   @ApiConflictResponse({ description: 'PAYMENT_METHOD_NAME_TAKEN' })
+  @ApiUnprocessableEntityResponse({
+    description: 'SYSTEM_METHOD (loyalty points follow the loyalty programme)',
+  })
   updatePaymentMethod(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdatePaymentMethodDto,

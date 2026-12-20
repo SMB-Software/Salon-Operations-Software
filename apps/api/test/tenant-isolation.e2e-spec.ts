@@ -412,6 +412,138 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       });
     });
 
+    // Phase 5 tables: one row of each in business B only (a package and a
+    // membership sold on one invoice, one session used on it, points earned).
+    const servicePackageB = await owner.servicePackage.create({
+      data: { ...b, name: 'B five cuts', price: '300', validityDays: 365 },
+    });
+    await owner.packageService.create({
+      data: { ...b, packageId: servicePackageB.id, serviceId: serviceB.id, quantity: 5 },
+    });
+    const planB = await owner.membershipPlan.create({
+      data: { ...b, name: 'B gold', price: '200', durationMonths: 12, discountRate: '10' },
+    });
+    await owner.loyaltyProgram.create({
+      data: { ...b, name: 'B rewards', isEnabled: true, spendPerPoint: '100', pointValue: '1' },
+    });
+    await owner.$transaction(async (tx) => {
+      const line = (
+        sortOrder: number,
+        type: 'PACKAGE' | 'MEMBERSHIP' | 'SERVICE',
+        net: string,
+      ) => ({
+        ...b,
+        sortOrder,
+        type,
+        description: type,
+        quantity: '1',
+        unitPrice: net,
+        discountAmount: '0',
+        netAmount: net,
+        serviceChargeAmount: '0',
+        taxAmount: '0',
+        lineTotal: net,
+      });
+      const invoice = await tx.invoice.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          sequenceNumber: 3,
+          number: 'INV-B1-000003',
+          customerId: customerB.id,
+          currencyCode: 'LKR',
+          pricesIncludeTax: false,
+          subtotal: '500',
+          discountTotal: '0',
+          netTotal: '500',
+          serviceChargeTotal: '0',
+          taxTotal: '0',
+          total: '500',
+          businessDate,
+        },
+      });
+      const packageLine = await tx.invoiceItem.create({
+        data: { ...line(0, 'PACKAGE', '300'), invoiceId: invoice.id },
+      });
+      const membershipLine = await tx.invoiceItem.create({
+        data: { ...line(1, 'MEMBERSHIP', '200'), invoiceId: invoice.id },
+      });
+      const sessionLine = await tx.invoiceItem.create({
+        data: {
+          ...line(2, 'SERVICE', '0'),
+          invoiceId: invoice.id,
+          serviceId: serviceB.id,
+          employeeId: employeeB.id,
+        },
+      });
+      const held = await tx.customerPackage.create({
+        data: {
+          ...b,
+          customerId: customerB.id,
+          packageId: servicePackageB.id,
+          branchId: branchB.id,
+          name: 'B five cuts',
+          price: '300',
+          status: 'ACTIVE',
+          purchasedOn: businessDate,
+          invoiceId: invoice.id,
+          invoiceItemId: packageLine.id,
+        },
+      });
+      const heldItem = await tx.customerPackageItem.create({
+        data: {
+          ...b,
+          customerPackageId: held.id,
+          serviceId: serviceB.id,
+          serviceName: 'B cut',
+          quantity: 5,
+          used: 1,
+        },
+      });
+      await tx.packageUsage.create({
+        data: {
+          ...b,
+          customerPackageId: held.id,
+          customerPackageItemId: heldItem.id,
+          type: 'REDEEM',
+          quantity: 1,
+          invoiceId: invoice.id,
+          invoiceItemId: sessionLine.id,
+          employeeId: employeeB.id,
+          businessDate,
+        },
+      });
+      await tx.customerMembership.create({
+        data: {
+          ...b,
+          customerId: customerB.id,
+          planId: planB.id,
+          branchId: branchB.id,
+          planName: 'B gold',
+          price: '200',
+          discountRate: '10',
+          status: 'ACTIVE',
+          startsOn: businessDate,
+          endsOn: new Date(Date.UTC(2031, 0, 6)),
+          invoiceId: invoice.id,
+          invoiceItemId: membershipLine.id,
+        },
+      });
+      await tx.loyaltyTransaction.create({
+        data: {
+          ...b,
+          customerId: customerB.id,
+          type: 'EARN',
+          points: 5,
+          baseAmount: '500',
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.number,
+          branchId: branchB.id,
+          businessDate,
+        },
+      });
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -427,6 +559,16 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 5 rows, children first.
+    await owner.loyaltyTransaction.deleteMany(both);
+    await owner.loyaltyProgram.deleteMany(both);
+    await owner.packageUsage.deleteMany(both);
+    await owner.customerPackageItem.deleteMany(both);
+    await owner.customerPackage.deleteMany(both);
+    await owner.customerMembership.deleteMany(both);
+    await owner.packageService.deleteMany(both);
+    await owner.servicePackage.deleteMany(both);
+    await owner.membershipPlan.deleteMany(both);
     // Phase 4 rows, children first (a draft run takes its payrolls with it).
     await owner.payrollPeriod.deleteMany(both);
     await owner.commission.deleteMany(both);
@@ -827,6 +969,136 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       const payroll = await owner.payroll.findFirstOrThrow({ where: { tenantId: tenantB } });
       await expect(
         owner.payroll.update({ where: { id: payroll.id }, data: { grossPay: '2000' } }),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('Phase 5 tables', () => {
+    const PHASE_5 = [
+      'servicePackage',
+      'packageService',
+      'customerPackage',
+      'customerPackageItem',
+      'packageUsage',
+      'membershipPlan',
+      'customerMembership',
+      'loyaltyProgram',
+      'loyaltyTransaction',
+    ] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_5)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        packages: (await tx.servicePackage.updateMany({ data: { isActive: false } })).count,
+        held: (await tx.customerPackageItem.updateMany({ data: { used: 0 } })).count,
+        plans: (await tx.membershipPlan.updateMany({ data: { discountRate: '100' } })).count,
+        programs: (await tx.loyaltyProgram.updateMany({ data: { pointValue: '100' } })).count,
+      }));
+      expect(touched).toEqual({ packages: 0, held: 0, plans: 0, programs: 0 });
+    });
+
+    it('cannot create rows in B, nor link A rows to B rows', async () => {
+      const customerB = await owner.customer.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.loyaltyTransaction.create({
+            data: {
+              tenantId: tenantB,
+              customerId: customerB.id,
+              type: 'ADJUST',
+              points: 1000,
+              reason: 'x',
+              businessDate: new Date(Date.UTC(2030, 0, 7)),
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.loyaltyTransaction.create({
+            data: {
+              tenantId: tenantA,
+              customerId: customerB.id,
+              type: 'ADJUST',
+              points: 1000,
+              reason: 'x',
+              businessDate: new Date(Date.UTC(2030, 0, 7)),
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('keeps session and points ledgers append-only, even for the owner role', async () => {
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.packageUsage.deleteMany({})),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.loyaltyTransaction.deleteMany({})),
+      ).rejects.toThrow();
+      await expect(
+        owner.packageUsage.updateMany({ where: { tenantId: tenantB }, data: { quantity: 2 } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.loyaltyTransaction.updateMany({ where: { tenantId: tenantB }, data: { points: 99 } }),
+      ).rejects.toThrow();
+    });
+
+    it('keeps sessions used equal to the usage ledger, and a sold package as sold', async () => {
+      const item = await owner.customerPackageItem.findFirstOrThrow({
+        where: { tenantId: tenantB },
+      });
+      await expect(
+        owner.customerPackageItem.update({ where: { id: item.id }, data: { used: 0 } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.customerPackageItem.update({ where: { id: item.id }, data: { quantity: 50 } }),
+      ).rejects.toThrow();
+      const held = await owner.customerPackage.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.customerPackage.update({ where: { id: held.id }, data: { price: '1' } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.customerPackage.update({ where: { id: held.id }, data: { status: 'PENDING' } }),
+      ).rejects.toThrow();
+      expect(
+        (await owner.customerPackageItem.findUniqueOrThrow({ where: { id: item.id } })).used,
+      ).toBe(1);
+    });
+
+    it('keeps the points balance equal to the ledger and never lets a redemption overdraw it', async () => {
+      const earned = await owner.loyaltyTransaction.findFirstOrThrow({
+        where: { tenantId: tenantB, type: 'EARN' },
+      });
+      expect(earned.balanceAfter).toBe(5);
+      const payment = await owner.payment.findFirstOrThrow({
+        where: { tenantId: tenantB, kind: 'PAYMENT' },
+      });
+      await expect(
+        owner.loyaltyTransaction.create({
+          data: {
+            tenantId: tenantB,
+            customerId: earned.customerId,
+            type: 'REDEEM',
+            points: -6,
+            paymentId: payment.id,
+            businessDate: new Date(Date.UTC(2030, 0, 7)),
+          },
+        }),
       ).rejects.toThrow();
     });
   });

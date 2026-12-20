@@ -72,6 +72,17 @@ const OWN_PAY = [
   'payroll.view-own',
 ] as const satisfies readonly PermissionKey[];
 
+/**
+ * Phase 5: what a client holds (packages, memberships, points), read at the
+ * front desk and by managers. Changing the catalogue and the programme, and
+ * correcting a client's holdings by hand, stays with administrators.
+ */
+const CLIENT_BENEFITS = [
+  'packages.view',
+  'memberships.view',
+  'loyalty.view',
+] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -106,6 +117,10 @@ export const SYSTEM_TENANT_ROLES = [
       'payroll.view',
       'payroll.manage',
       ...OWN_PAY,
+      ...CLIENT_BENEFITS,
+      'packages.manage',
+      'memberships.manage',
+      'loyalty.manage',
     ],
     allBranchesByDefault: true,
   },
@@ -126,6 +141,7 @@ export const SYSTEM_TENANT_ROLES = [
       ...SALES_CONTROL,
       'commissions.view',
       ...OWN_PAY,
+      ...CLIENT_BENEFITS,
     ],
     allBranchesByDefault: false,
   },
@@ -133,7 +149,14 @@ export const SYSTEM_TENANT_ROLES = [
     key: 'receptionist',
     name: 'Receptionist',
     description: 'Front desk: bookings, check-in and billing at assigned branches.',
-    permissions: ['dashboard.view', 'branches.view', ...FRONT_DESK, ...CHECKOUT, ...OWN_PAY],
+    permissions: [
+      'dashboard.view',
+      'branches.view',
+      ...FRONT_DESK,
+      ...CHECKOUT,
+      ...OWN_PAY,
+      ...CLIENT_BENEFITS,
+    ],
     allBranchesByDefault: false,
   },
   {
@@ -163,6 +186,7 @@ export const SYSTEM_TENANT_ROLES = [
       'payroll.view',
       'payroll.manage',
       ...OWN_PAY,
+      ...CLIENT_BENEFITS,
     ],
     allBranchesByDefault: true,
   },

@@ -42,6 +42,8 @@ import {
   useRefundInvoice,
   useVoidInvoice,
 } from '../api/use-sales';
+import { useLoyaltyAccount, useLoyaltyProgram } from '@/features/loyalty/api/use-loyalty';
+import { discountRows } from '../lib/invoice';
 import { PaymentDialog } from './payment-dialog';
 import { formatVoucherCode, InvoiceStatusBadge } from './sales-badges';
 
@@ -59,6 +61,19 @@ export function InvoiceDetail({ id }: { id: string }) {
   const [payError, setPayError] = useState<string | null>(null);
   const [voiding, setVoiding] = useState(false);
   const [refunding, setRefunding] = useState(false);
+  // Loyalty points pay only for the invoice's client, while the programme is on.
+  const program = useLoyaltyProgram({ enabled: canSell });
+  const account = useLoyaltyAccount(invoice.data?.customer?.id ?? null, {
+    enabled: Boolean(paying) && program.data?.isEnabled === true,
+  });
+  const points =
+    program.data?.isEnabled && account.data
+      ? {
+          balance: account.data.balance,
+          pointValue: program.data.pointValue,
+          minRedeemPoints: program.data.minRedeemPoints,
+        }
+      : null;
 
   if (invoice.isError) {
     return <QueryError error={invoice.error} onRetry={() => void invoice.refetch()} />;
@@ -150,9 +165,22 @@ export function InvoiceDetail({ id }: { id: string }) {
                     <p className="text-xs text-muted-foreground">
                       {Number(item.quantity)} × {fmt(item.unitPrice)}
                       {item.employeeName && ` · ${item.employeeName}`}
-                      {compareMoney(item.discountAmount, '0') > 0 &&
-                        ` · discount ${fmt(item.discountAmount)}`}
+                      {compareMoney(item.discountAmount, item.memberDiscountAmount) > 0 &&
+                        ` · discount ${fmt(subtractMoney(item.discountAmount, item.memberDiscountAmount))}`}
+                      {compareMoney(item.memberDiscountAmount, '0') > 0 &&
+                        ` · member discount ${fmt(item.memberDiscountAmount)}`}
                     </p>
+                    {item.packageRedemption && (
+                      <p className="text-xs font-medium text-primary">
+                        Package session · {item.packageRedemption.packageName}
+                      </p>
+                    )}
+                    {item.soldPackage && (
+                      <p className="text-xs text-muted-foreground">Package sold to the client</p>
+                    )}
+                    {item.soldMembership && (
+                      <p className="text-xs text-muted-foreground">Membership sold to the client</p>
+                    )}
                     {item.giftVoucher && (
                       <p className="text-xs">
                         Voucher{' '}
@@ -193,6 +221,9 @@ export function InvoiceDetail({ id }: { id: string }) {
                         )}
                         {p.reference && (
                           <span className="text-muted-foreground"> · {p.reference}</span>
+                        )}
+                        {p.loyaltyPoints !== null && (
+                          <span className="text-muted-foreground"> · {p.loyaltyPoints} points</span>
                         )}
                         <span className="block text-xs text-muted-foreground">
                           {formatDateTime(p.createdAt, ctx)} · {p.receivedBy.name ?? '—'}
@@ -264,6 +295,7 @@ export function InvoiceDetail({ id }: { id: string }) {
           title={`Payment for ${inv.number}`}
           due={inv.balanceDue}
           methods={settings.data.paymentMethods}
+          points={points}
           pending={addPayments.isPending}
           error={payError}
           onSubmit={(payments) =>
@@ -297,12 +329,7 @@ export function InvoiceTotals({ invoice }: { invoice: Invoice }) {
   const ctx = useFormatContext();
   const fmt = (amount: string) => formatMoney(amount, ctx);
   const rows: [string, string][] = [['Subtotal', invoice.subtotal]];
-  if (compareMoney(invoice.discountTotal, '0') > 0) {
-    rows.push([
-      invoice.discountReason ? `Discount (${invoice.discountReason})` : 'Discount',
-      `-${invoice.discountTotal}`,
-    ]);
-  }
+  for (const [label, amount] of discountRows(invoice)) rows.push([label, `-${amount}`]);
   if (invoice.pricesIncludeTax || compareMoney(invoice.discountTotal, '0') > 0) {
     rows.push(['Net', invoice.netTotal]);
   }
@@ -339,6 +366,11 @@ export function InvoiceTotals({ invoice }: { invoice: Invoice }) {
       )}
       {invoice.pricesIncludeTax && (
         <p className="text-xs text-muted-foreground">Prices include tax.</p>
+      )}
+      {invoice.loyaltyPointsEarned !== 0 && (
+        <p className="text-xs text-muted-foreground">
+          Loyalty points earned: {invoice.loyaltyPointsEarned}
+        </p>
       )}
     </dl>
   );
@@ -420,7 +452,10 @@ function RefundDialog({
   const lines = invoice.items.filter(
     (i) => i.type !== 'GIFT_VOUCHER' && compareMoney(i.lineTotal, i.refundedAmount) > 0,
   );
-  const outMethods = methods.filter((m) => m.type !== 'GIFT_VOUCHER');
+  // Vouchers and points are not paid back in kind: refund with money.
+  const outMethods = methods.filter(
+    (m) => m.type !== 'GIFT_VOUCHER' && m.type !== 'LOYALTY_POINTS',
+  );
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [methodId, setMethodId] = useState(
     outMethods.find((m) => m.type === invoice.payments[0]?.methodType)?.id ?? outMethods[0]?.id,

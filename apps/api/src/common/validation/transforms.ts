@@ -29,3 +29,7 @@ export const upperTrimToNull = ({ value }: TransformFnParams): unknown => {
 /** E.164: "+" then 7–15 digits, no leading zero (docs/14-localization.md). */
 export const E164_PATTERN = /^\+[1-9]\d{6,14}$/;
 export const E164_MESSAGE = 'phone must be in international format, e.g. +94771234567';
+
+/** Query-string booleans: "true" → true, "false" → false; anything else is left to the validator. */
+export const queryBoolean = ({ value }: TransformFnParams): unknown =>
+  value === 'true' ? true : value === 'false' ? false : value;

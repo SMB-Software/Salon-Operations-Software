@@ -4,9 +4,13 @@ import {
   type Appointment,
   type CheckoutQueueEntry,
   compareMoney,
+  type CustomerMembership,
+  type CustomerPackage,
+  type CustomerPackageItem,
   type Discount,
   type Invoice,
   isMoney,
+  subtractMoney,
   sumMoney,
 } from '@salon/shared';
 import {
@@ -54,8 +58,19 @@ import {
   useCheckoutSettings,
   useCurrentDrawer,
 } from '../api/use-sales';
-import { type Cart, EMPTY_CART, lineKey, priceCart, tipTotal, toCheckoutItems } from '../lib/cart';
+import {
+  type Cart,
+  EMPTY_CART,
+  lineKey,
+  needsClient,
+  payInstead,
+  priceCart,
+  tipTotal,
+  toCheckoutItems,
+  withSession,
+} from '../lib/cart';
 import { PaymentDialog } from './payment-dialog';
+import { BenefitsForSale, ClientBenefitsPanel, useClientBenefits } from './pos-benefits';
 import { formatVoucherCode } from './sales-badges';
 
 interface Client {
@@ -89,10 +104,13 @@ export function PosScreen() {
   const requested = useSearchParams().get('appointment');
   const [loadedRequest, setLoadedRequest] = useState<string | null>(null);
 
+  const benefits = useClientBenefits(client?.id ?? null);
+  const memberRate = benefits.membership?.discountRate ?? null;
   const pricing = useMemo(
-    () => (settings.data ? priceCart(cart, settings.data) : null),
-    [cart, settings.data],
+    () => (settings.data ? priceCart(cart, settings.data, memberRate) : null),
+    [cart, settings.data, memberRate],
   );
+  const services = useBookableServices(branch?.id ?? null);
   const tips = tipTotal(cart);
   const toCollect = pricing?.ok ? sumMoney([pricing.result.total, tips]) : null;
 
@@ -152,6 +170,44 @@ export function PosScreen() {
   const update = (patch: Partial<Cart>) => {
     setDone(null);
     setCart((c) => ({ ...c, ...patch }));
+  };
+
+  /** Package sessions belong to the client: a different client pays for them again. */
+  const chooseClient = (next: Client | null) => {
+    if (next?.id !== client?.id) {
+      setCart((c) => ({ ...c, lines: c.lines.map(payInstead) }));
+    }
+    setClient(next);
+  };
+
+  /** Uses a session on the first matching service in the cart, or adds the service. */
+  const redeemSession = (pkg: CustomerPackage, item: CustomerPackageItem) => {
+    const session = { customerPackageItemId: item.id, packageName: pkg.name };
+    const match = cart.lines.find(
+      (l) =>
+        l.type === 'SERVICE' && l.serviceId === item.serviceId && !l.session && l.quantity === 1,
+    );
+    if (match) {
+      update({ lines: cart.lines.map((l) => (l.key === match.key ? withSession(l, session) : l)) });
+      return;
+    }
+    const listPrice = services.data?.find((s) => s.id === item.serviceId)?.price ?? '0.00';
+    update({
+      lines: [
+        ...cart.lines,
+        {
+          key: lineKey(),
+          type: 'SERVICE',
+          description: item.serviceName,
+          unitPrice: '0.00',
+          quantity: 1,
+          serviceId: item.serviceId,
+          employeeId: null,
+          discount: null,
+          session: { ...session, listPrice },
+        },
+      ],
+    });
   };
 
   const charge = (payments: PaymentInput[]) => {
@@ -232,6 +288,7 @@ export function PosScreen() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_26rem]">
         <ItemPicker
           branchId={branch.id}
+          clientChosen={Boolean(client)}
           queue={queue}
           activeAppointmentId={appointment?.appointmentId ?? null}
           onAppointment={loadAppointment}
@@ -255,9 +312,12 @@ export function PosScreen() {
               client={client}
               guestName={guestName}
               locked={Boolean(appointment)}
-              onClient={setClient}
+              onClient={chooseClient}
               onGuestName={setGuestName}
             />
+            {client && (
+              <ClientBenefitsPanel benefits={benefits} cart={cart} onUse={redeemSession} />
+            )}
 
             {empty ? (
               <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
@@ -289,6 +349,11 @@ export function PosScreen() {
             )}
 
             {pricing && !pricing.ok && !empty && <FormAlert>{pricing.message}</FormAlert>}
+            {!client && needsClient(cart) && (
+              <FormAlert tone="info">
+                Packages, memberships and package sessions belong to a client: choose the client.
+              </FormAlert>
+            )}
             {!empty && pricing?.ok && (
               <Totals
                 result={pricing.result}
@@ -296,6 +361,7 @@ export function PosScreen() {
                 toCollect={toCollect!}
                 serviceChargeRate={settings.data?.serviceChargeRate ?? null}
                 pricesIncludeTax={settings.data?.pricesIncludeTax ?? false}
+                membership={benefits.membership}
               />
             )}
             {failure && !paying && <FormAlert>{failure}</FormAlert>}
@@ -304,7 +370,7 @@ export function PosScreen() {
               <Button
                 size="lg"
                 className="w-full"
-                disabled={empty || !pricing?.ok}
+                disabled={empty || !pricing?.ok || (!client && needsClient(cart))}
                 onClick={() => {
                   setFailure(null);
                   setPaying({ key: newIdempotencyKey() });
@@ -322,6 +388,7 @@ export function PosScreen() {
           title={client?.fullName ?? (guestName.trim() || 'Walk-in sale')}
           due={toCollect}
           methods={settings.data.paymentMethods}
+          points={benefits.points}
           pending={checkout.isPending}
           error={failure}
           onSubmit={charge}
@@ -384,12 +451,14 @@ function SaleDone({ invoice, onClose }: { invoice: Invoice; onClose: () => void 
 
 function ItemPicker({
   branchId,
+  clientChosen,
   queue,
   activeAppointmentId,
   onAppointment,
   onAdd,
 }: {
   branchId: string;
+  clientChosen: boolean;
   queue: ReturnType<typeof useCheckoutQueue>;
   activeAppointmentId: string | null;
   onAppointment: (entry: CheckoutQueueEntry) => void;
@@ -414,6 +483,7 @@ function ItemPicker({
           )}
         </TabsTrigger>
         <TabsTrigger value="services">Services</TabsTrigger>
+        <TabsTrigger value="packages">Packages</TabsTrigger>
         <TabsTrigger value="other">Other</TabsTrigger>
       </TabsList>
 
@@ -505,6 +575,10 @@ function ItemPicker({
             ))}
           </ul>
         )}
+      </TabsContent>
+
+      <TabsContent value="packages">
+        <BenefitsForSale clientChosen={clientChosen} onAdd={onAdd} />
       </TabsContent>
 
       <TabsContent value="other" className="grid gap-4 md:grid-cols-2">
@@ -729,7 +803,7 @@ function CartLines({
   cart: Cart;
   /** Appointment lines: the booked services stay (staff can still be changed). */
   fixed: boolean;
-  pricing: { lines: { lineTotal: string }[] } | null;
+  pricing: { lines: { lineTotal: string; memberDiscountAmount: string }[] } | null;
   onChange: (lines: Cart['lines']) => void;
 }) {
   const ctx = useFormatContext();
@@ -741,6 +815,8 @@ function CartLines({
     <ul className="divide-y rounded-lg border" aria-label="Items">
       {cart.lines.map((line, index) => {
         const fromAppointment = Boolean(line.appointmentLineId);
+        const worked = line.type === 'SERVICE' || line.type === 'CUSTOM';
+        const member = pricing?.lines[index]?.memberDiscountAmount ?? '0.00';
         return (
           <li key={line.key} className="space-y-2 p-3">
             <div className="flex items-start justify-between gap-2">
@@ -752,13 +828,23 @@ function CartLines({
                     ? ` · for ${line.recipientName}`
                     : ''}
                 </p>
+                {line.session && (
+                  <p className="text-xs font-medium text-primary">
+                    Package session · {line.session.packageName}
+                  </p>
+                )}
+                {member !== '0.00' && (
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Member discount −{formatMoney(member, ctx)}
+                  </p>
+                )}
               </div>
               <p className="shrink-0 font-medium tabular-nums">
                 {pricing?.lines[index] ? formatMoney(pricing.lines[index].lineTotal, ctx) : '—'}
               </p>
             </div>
             <div className="flex items-center gap-2">
-              {line.type !== 'GIFT_VOUCHER' && (
+              {worked && (
                 <NativeSelect
                   aria-label={`Who did ${line.description}`}
                   className="min-w-0 flex-1"
@@ -773,7 +859,7 @@ function CartLines({
                   ))}
                 </NativeSelect>
               )}
-              {line.type !== 'GIFT_VOUCHER' && !fromAppointment && (
+              {worked && !fromAppointment && !line.session && (
                 <div className="flex items-center">
                   <Button
                     variant="outline"
@@ -795,6 +881,11 @@ function CartLines({
                     <Plus />
                   </Button>
                 </div>
+              )}
+              {line.session && (
+                <Button variant="outline" size="sm" onClick={() => set(line.key, payInstead(line))}>
+                  Pay instead
+                </Button>
               )}
               {!(fixed && fromAppointment) && (
                 <Button
@@ -959,17 +1050,26 @@ function Totals({
   toCollect,
   serviceChargeRate,
   pricesIncludeTax,
+  membership,
 }: {
   result: NonNullable<ReturnType<typeof priceCart>['result']>;
   tips: string;
   toCollect: string;
   serviceChargeRate: string | null;
   pricesIncludeTax: boolean;
+  membership: CustomerMembership | null;
 }) {
   const ctx = useFormatContext();
   const fmt = (amount: string) => formatMoney(amount, ctx);
   const rows: [string, string][] = [['Subtotal', result.subtotal]];
-  if (result.discountTotal !== '0.00') rows.push(['Discount', `-${result.discountTotal}`]);
+  const otherDiscount = subtractMoney(result.discountTotal, result.memberDiscountTotal);
+  if (result.memberDiscountTotal !== '0.00') {
+    rows.push([
+      `${membership?.planName ?? 'Member'} discount (${Number(membership?.discountRate ?? 0)}%)`,
+      `-${result.memberDiscountTotal}`,
+    ]);
+  }
+  if (otherDiscount !== '0.00') rows.push(['Discount', `-${otherDiscount}`]);
   if (pricesIncludeTax || result.discountTotal !== '0.00') rows.push(['Net', result.netTotal]);
   if (result.serviceChargeTotal !== '0.00') {
     rows.push([`Service charge (${Number(serviceChargeRate ?? 0)}%)`, result.serviceChargeTotal]);

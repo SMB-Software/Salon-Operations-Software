@@ -17,18 +17,31 @@ export const INVOICE_INCLUDE = {
       taxes: { orderBy: { createdAt: 'asc' } },
       giftVoucher: { select: { id: true, code: true } },
       creditNoteItems: { select: { amount: true } },
+      customerPackage: { select: { id: true, name: true } },
+      customerMembership: { select: { id: true, planName: true } },
+      packageUsages: {
+        where: { type: 'REDEEM' },
+        select: { customerPackage: { select: { id: true, name: true } } },
+        take: 1,
+      },
     },
     orderBy: { sortOrder: 'asc' },
   },
   tips: { include: { employee: { select: { fullName: true } } } },
   payments: {
-    include: { giftVoucher: { select: { code: true } } },
+    include: {
+      giftVoucher: { select: { code: true } },
+      loyaltyEntries: { select: { points: true } },
+    },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   },
   creditNotes: {
     include: { items: { include: { invoiceItem: { select: { description: true } } } } },
     orderBy: { sequenceNumber: 'asc' },
   },
+  membership: { select: { id: true, planName: true, discountRate: true } },
+  // Points earned and taken back by refunds or a void (not points payments).
+  loyalty: { where: { paymentId: null }, select: { points: true } },
 } as const satisfies Prisma.InvoiceInclude;
 
 export type InvoiceSummaryRow = Prisma.InvoiceGetPayload<{
@@ -127,6 +140,7 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
       unitPrice: money(item.unitPrice),
       discount: discountOf(item.discountType, item.discountValue),
       discountAmount: money(item.discountAmount),
+      memberDiscountAmount: money(item.memberDiscountAmount),
       netAmount: money(item.netAmount),
       serviceChargeAmount: money(item.serviceChargeAmount),
       taxAmount: money(item.taxAmount),
@@ -138,6 +152,14 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
         amount: money(t.amount),
       })),
       giftVoucher: item.giftVoucher,
+      soldPackage: item.customerPackage,
+      soldMembership: item.customerMembership,
+      packageRedemption: item.packageUsages[0]
+        ? {
+            customerPackageId: item.packageUsages[0].customerPackage.id,
+            packageName: item.packageUsages[0].customerPackage.name,
+          }
+        : null,
       refundedAmount: money(
         item.creditNoteItems.reduce((sum, c) => sum.plus(c.amount), new Prisma.Decimal(0)),
       ),
@@ -158,6 +180,7 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
       changeAmount: p.changeAmount ? money(p.changeAmount) : null,
       reference: p.reference,
       giftVoucherCode: p.giftVoucher?.code ?? null,
+      loyaltyPoints: p.loyaltyEntries[0] ? Math.abs(p.loyaltyEntries[0].points) : null,
       creditNoteId: p.creditNoteId,
       businessDate: fromDateColumn(p.businessDate),
       receivedBy: { userId: p.receivedById, name: p.receivedByName },
@@ -185,5 +208,13 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
     voidedAt: row.voidedAt?.toISOString() ?? null,
     voidedBy: row.voidedAt ? { userId: row.voidedById, name: row.voidedByName } : null,
     voidReason: row.voidReason,
+    membership: row.membership
+      ? {
+          id: row.membership.id,
+          planName: row.membership.planName,
+          discountRate: row.membership.discountRate.toFixed(4),
+        }
+      : null,
+    loyaltyPointsEarned: row.loyalty.reduce((sum, entry) => sum + entry.points, 0),
   };
 }

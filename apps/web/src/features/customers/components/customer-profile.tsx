@@ -42,6 +42,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { AppointmentStatusBadge } from '@/features/appointments/components/appointment-status';
+import { CustomerBenefits } from '@/features/packages/components/customer-benefits';
 import { CustomerInvoices } from '@/features/sales/components/customer-invoices';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { errorMessage } from '@/lib/form-errors';
@@ -66,6 +67,10 @@ export function CustomerProfile({ id }: { id: string }) {
   const canManage = usePermission('customers.manage');
   const canMerge = usePermission('customers.merge');
   const canSeeSales = usePermission('sales.view');
+  const canSeePackages = usePermission('packages.view');
+  const canSeeMemberships = usePermission('memberships.view');
+  const canSeePoints = usePermission('loyalty.view');
+  const canSeeBenefits = canSeePackages || canSeeMemberships || canSeePoints;
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -149,6 +154,7 @@ export function CustomerProfile({ id }: { id: string }) {
         <TabsList>
           <TabsTrigger value="history">Appointments</TabsTrigger>
           {canSeeSales && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
+          {canSeeBenefits && <TabsTrigger value="benefits">Packages &amp; points</TabsTrigger>}
           <TabsTrigger value="notes">Notes</TabsTrigger>
           <TabsTrigger value="details">Details</TabsTrigger>
         </TabsList>
@@ -158,6 +164,11 @@ export function CustomerProfile({ id }: { id: string }) {
         {canSeeSales && (
           <TabsContent value="invoices">
             <CustomerInvoices customerId={id} />
+          </TabsContent>
+        )}
+        {canSeeBenefits && (
+          <TabsContent value="benefits">
+            <CustomerBenefits customerId={id} />
           </TabsContent>
         )}
         <TabsContent value="notes">

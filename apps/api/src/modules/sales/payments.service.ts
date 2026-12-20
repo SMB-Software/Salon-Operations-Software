@@ -8,6 +8,7 @@ import { type Invoice, type PaymentMethod, Prisma } from '../../generated/prisma
 import { CashDrawerService } from './cash-drawer.service.js';
 import type { PaymentInputDto, RefundPaymentDto } from './dto/sales.dto.js';
 import { GiftVouchersService } from './gift-vouchers.service.js';
+import { SalesPorts } from './sales.ports.js';
 import { SalesSettingsService } from './sales-settings.service.js';
 
 type Tx = TenantTransaction;
@@ -22,7 +23,8 @@ export interface Till {
  * Money in and out of invoices (BR-S4), inside the caller's transaction.
  * Split payments are several rows; partial payments leave a balance due.
  * Cash goes through the open cash drawer session, gift vouchers through their
- * ledger. Rows are never changed afterwards: a void writes reversing refunds.
+ * ledger, loyalty points through the client's points ledger (Phase 5). Rows
+ * are never changed afterwards: a void writes reversing refunds.
  */
 @Injectable()
 export class PaymentsService {
@@ -30,6 +32,7 @@ export class PaymentsService {
     private readonly settings: SalesSettingsService,
     private readonly drawer: CashDrawerService,
     private readonly vouchers: GiftVouchersService,
+    private readonly ports: SalesPorts,
   ) {}
 
   /**
@@ -104,6 +107,17 @@ export class PaymentsService {
           paymentId: payment.id,
         });
       }
+      if (method.type === 'LOYALTY_POINTS') {
+        await this.ports.loyalty().redeem(tx, {
+          customerId: invoice.customerId,
+          amount: amount.toFixed(2),
+          paymentId: payment.id,
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.number,
+          branchId: till.branchId,
+          businessDate,
+        });
+      }
     }
 
     const paid = total.equals(due);
@@ -127,10 +141,12 @@ export class PaymentsService {
     till: Till,
   ): Promise<void> {
     const methods = await this.methods(tx, inputs);
-    if ([...methods.values()].some((m) => m.type === 'GIFT_VOUCHER')) {
+    if (
+      [...methods.values()].some((m) => m.type === 'GIFT_VOUCHER' || m.type === 'LOYALTY_POINTS')
+    ) {
       throw businessRule(
         'REFUND_METHOD_NOT_ALLOWED',
-        'Refunds go back in cash, by card or by transfer, not onto a gift voucher',
+        'Refunds go back in cash, by card or by transfer, not onto a gift voucher or as points',
       );
     }
     const cashSession = [...methods.values()].some((m) => m.type === 'CASH')
@@ -204,6 +220,16 @@ export class PaymentsService {
         await this.vouchers.restore(tx, payment.giftVoucherId, payment.amount, {
           invoiceId: invoice.id,
           paymentId: reversal.id,
+        });
+      }
+      if (payment.methodType === 'LOYALTY_POINTS') {
+        await this.ports.loyalty().restore(tx, {
+          paymentId: payment.id,
+          reversalPaymentId: reversal.id,
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.number,
+          branchId: till.branchId,
+          businessDate: localDate(new Date(), till.timeZone),
         });
       }
       total = total.plus(payment.amount);

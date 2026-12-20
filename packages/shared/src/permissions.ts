@@ -164,6 +164,38 @@ export const PERMISSION_CATALOG = [
     scope: 'TENANT',
     description: 'Approve, reopen and lock payroll runs',
   },
+
+  // Tenant scope — Phase 5 packages, memberships, loyalty.
+  {
+    key: 'packages.view',
+    scope: 'TENANT',
+    description: 'View the package catalogue and the packages clients hold, with their sessions',
+  },
+  {
+    key: 'packages.manage',
+    scope: 'TENANT',
+    description: "Create and change packages; extend or cancel a client's package",
+  },
+  {
+    key: 'memberships.view',
+    scope: 'TENANT',
+    description: 'View membership plans and the memberships clients hold',
+  },
+  {
+    key: 'memberships.manage',
+    scope: 'TENANT',
+    description: "Create and change membership plans; cancel a client's membership",
+  },
+  {
+    key: 'loyalty.view',
+    scope: 'TENANT',
+    description: "View the loyalty programme and clients' points",
+  },
+  {
+    key: 'loyalty.manage',
+    scope: 'TENANT',
+    description: "Set up the loyalty programme and adjust clients' points by hand",
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

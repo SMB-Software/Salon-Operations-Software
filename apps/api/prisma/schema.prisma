@@ -203,6 +203,9 @@ model Tenant {
   idempotencyKeys   IdempotencyKey[]
   commissionRules   CommissionRule[]
   contributionRules PayrollContributionRule[]
+  servicePackages   ServicePackage[]
+  membershipPlans   MembershipPlan[]
+  loyaltyProgram    LoyaltyProgram?
 
   @@index([status])
   @@map("tenants")
@@ -271,25 +274,27 @@ model Branch {
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
-  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  memberBranches MembershipBranch[]
-  settings       BranchSetting?
-  businessHours  BranchBusinessHours[]
-  closures       BranchClosure[]
-  resources      Resource[]
-  employees      Employee[]
-  shifts         EmployeeShift[]
-  attendance     EmployeeAttendance[]
-  servicePrices  ServiceBranchPrice[]
-  appointments   Appointment[]
-  sequences      DocumentSequence[]
-  invoices       Invoice[]
-  payments       Payment[]
-  creditNotes    CreditNote[]
-  giftVouchers   GiftVoucher[]
-  cashSessions   CashDrawerSession[]
-  commissions    Commission[]
-  payrolls       Payroll[]
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  memberBranches  MembershipBranch[]
+  settings        BranchSetting?
+  businessHours   BranchBusinessHours[]
+  closures        BranchClosure[]
+  resources       Resource[]
+  employees       Employee[]
+  shifts          EmployeeShift[]
+  attendance      EmployeeAttendance[]
+  servicePrices   ServiceBranchPrice[]
+  appointments    Appointment[]
+  sequences       DocumentSequence[]
+  invoices        Invoice[]
+  payments        Payment[]
+  creditNotes     CreditNote[]
+  giftVouchers    GiftVoucher[]
+  cashSessions    CashDrawerSession[]
+  commissions     Commission[]
+  payrolls        Payroll[]
+  packagesSold    CustomerPackage[]
+  membershipsSold CustomerMembership[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -628,13 +633,16 @@ model Customer {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  mergedInto   Customer?      @relation("CustomerMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict)
-  mergedFrom   Customer[]     @relation("CustomerMerge")
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  mergedInto   Customer?            @relation("CustomerMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict)
+  mergedFrom   Customer[]           @relation("CustomerMerge")
   notes        CustomerNote[]
   appointments Appointment[]
   invoices     Invoice[]
   giftVouchers GiftVoucher[]
+  packages     CustomerPackage[]
+  memberships  CustomerMembership[]
+  loyalty      LoyaltyTransaction[]
 
   @@unique([tenantId, id])
   @@index([tenantId, phone])
@@ -720,16 +728,18 @@ model Service {
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  category         ServiceCategory?     @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  tenant           Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  category         ServiceCategory?      @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
   branchPrices     ServiceBranchPrice[]
-  addons           ServiceAddon[]       @relation("ServiceAddonParent")
-  addonOf          ServiceAddon[]       @relation("ServiceAddonChild")
+  addons           ServiceAddon[]        @relation("ServiceAddonParent")
+  addonOf          ServiceAddon[]        @relation("ServiceAddonChild")
   resources        ServiceResource[]
   employees        EmployeeService[]
   appointmentLines AppointmentLine[]
   invoiceItems     InvoiceItem[]
   commissionRules  CommissionRule[]
+  packageServices  PackageService[]
+  packageItems     CustomerPackageItem[]
 
   @@unique([tenantId, id])
   @@index([tenantId, categoryId])
@@ -828,6 +838,7 @@ model Employee {
   salaryStructures SalaryStructure[]
   advances         EmployeeAdvance[]
   payrolls         Payroll[]
+  packageUsages    PackageUsage[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -1036,11 +1047,16 @@ enum InvoiceStatus {
 }
 
 enum InvoiceItemType {
+  /// A service done. A package redemption is a SERVICE line at price 0.
   SERVICE
   /// Sells a gift voucher: a liability, not revenue (no discount, service charge or tax).
   GIFT_VOUCHER
   /// A one-off item with a name and price typed at the till.
   CUSTOM
+  /// Sells a package of sessions (Phase 5).
+  PACKAGE
+  /// Sells a membership (Phase 5).
+  MEMBERSHIP
 
   @@map("invoice_item_type")
 }
@@ -1060,6 +1076,8 @@ enum PaymentMethodType {
   QR
   GIFT_VOUCHER
   OTHER
+  /// Paying with loyalty points (Phase 5); the method is created by the loyalty programme.
+  LOYALTY_POINTS
 
   @@map("payment_method_type")
 }
@@ -1195,65 +1213,72 @@ model IdempotencyKey {
 /// totals are their sums (checked by a deferred trigger at commit). After
 /// issue only the payment state, the void and the client link (merges) change.
 model Invoice {
-  id                 String        @id @default(uuid(7)) @db.Uuid
-  tenantId           String        @map("tenant_id") @db.Uuid
-  branchId           String        @map("branch_id") @db.Uuid
+  id                   String        @id @default(uuid(7)) @db.Uuid
+  tenantId             String        @map("tenant_id") @db.Uuid
+  branchId             String        @map("branch_id") @db.Uuid
   /// 1, 2, 3... per branch (document_sequences).
-  sequenceNumber     Int           @map("sequence_number")
+  sequenceNumber       Int           @map("sequence_number")
   /// Printed number, e.g. "INV-COL07-000123".
-  number             String        @db.VarChar(40)
-  status             InvoiceStatus @default(ISSUED)
-  customerId         String?       @map("customer_id") @db.Uuid
+  number               String        @db.VarChar(40)
+  status               InvoiceStatus @default(ISSUED)
+  customerId           String?       @map("customer_id") @db.Uuid
   /// Walk-in without a client profile.
-  guestName          String?       @map("guest_name") @db.VarChar(150)
+  guestName            String?       @map("guest_name") @db.VarChar(150)
   /// The appointment checked out (at most one live invoice per appointment).
-  appointmentId      String?       @map("appointment_id") @db.Uuid
-  currencyCode       String        @map("currency_code") @db.Char(3)
+  appointmentId        String?       @map("appointment_id") @db.Uuid
+  /// The client's membership whose discount was applied (Phase 5).
+  customerMembershipId String?       @map("customer_membership_id") @db.Uuid
+  currencyCode         String        @map("currency_code") @db.Char(3)
   /// Frozen pricing mode and service charge rate.
-  pricesIncludeTax   Boolean       @map("prices_include_tax")
-  serviceChargeRate  Decimal?      @map("service_charge_rate") @db.Decimal(7, 4)
+  pricesIncludeTax     Boolean       @map("prices_include_tax")
+  serviceChargeRate    Decimal?      @map("service_charge_rate") @db.Decimal(7, 4)
   /// Invoice-level discount as given (shared across the lines' discount_amount).
-  discountType       DiscountType? @map("discount_type")
-  discountValue      Decimal?      @map("discount_value") @db.Decimal(14, 4)
-  discountReason     String?       @map("discount_reason") @db.VarChar(255)
+  discountType         DiscountType? @map("discount_type")
+  discountValue        Decimal?      @map("discount_value") @db.Decimal(14, 4)
+  discountReason       String?       @map("discount_reason") @db.VarChar(255)
   /// Σ round(quantity × unit price) of the lines.
-  subtotal           Decimal       @db.Decimal(14, 2)
-  discountTotal      Decimal       @map("discount_total") @db.Decimal(14, 2)
-  netTotal           Decimal       @map("net_total") @db.Decimal(14, 2)
-  serviceChargeTotal Decimal       @map("service_charge_total") @db.Decimal(14, 2)
-  taxTotal           Decimal       @map("tax_total") @db.Decimal(14, 2)
+  subtotal             Decimal       @db.Decimal(14, 2)
+  discountTotal        Decimal       @map("discount_total") @db.Decimal(14, 2)
+  netTotal             Decimal       @map("net_total") @db.Decimal(14, 2)
+  serviceChargeTotal   Decimal       @map("service_charge_total") @db.Decimal(14, 2)
+  taxTotal             Decimal       @map("tax_total") @db.Decimal(14, 2)
   /// Σ line totals. Tips are on top (tip_total), not revenue.
-  total              Decimal       @db.Decimal(14, 2)
-  tipTotal           Decimal       @default(0) @map("tip_total") @db.Decimal(14, 2)
+  total                Decimal       @db.Decimal(14, 2)
+  tipTotal             Decimal       @default(0) @map("tip_total") @db.Decimal(14, 2)
   /// Maintained with the payments: Σ received, Σ paid back.
-  amountPaid         Decimal       @default(0) @map("amount_paid") @db.Decimal(14, 2)
-  amountRefunded     Decimal       @default(0) @map("amount_refunded") @db.Decimal(14, 2)
+  amountPaid           Decimal       @default(0) @map("amount_paid") @db.Decimal(14, 2)
+  amountRefunded       Decimal       @default(0) @map("amount_refunded") @db.Decimal(14, 2)
   /// Σ credit note totals.
-  creditedTotal      Decimal       @default(0) @map("credited_total") @db.Decimal(14, 2)
+  creditedTotal        Decimal       @default(0) @map("credited_total") @db.Decimal(14, 2)
   /// Local date at the branch on issue: reports and day-end group by it.
-  businessDate       DateTime      @map("business_date") @db.Date
-  notes              String?       @db.VarChar(500)
-  issuedAt           DateTime      @default(now()) @map("issued_at") @db.Timestamptz(6)
-  issuedById         String?       @map("issued_by_id") @db.Uuid
-  issuedByName       String?       @map("issued_by_name") @db.VarChar(150)
-  paidAt             DateTime?     @map("paid_at") @db.Timestamptz(6)
-  voidedAt           DateTime?     @map("voided_at") @db.Timestamptz(6)
-  voidedById         String?       @map("voided_by_id") @db.Uuid
-  voidedByName       String?       @map("voided_by_name") @db.VarChar(150)
-  voidReason         String?       @map("void_reason") @db.VarChar(255)
-  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  businessDate         DateTime      @map("business_date") @db.Date
+  notes                String?       @db.VarChar(500)
+  issuedAt             DateTime      @default(now()) @map("issued_at") @db.Timestamptz(6)
+  issuedById           String?       @map("issued_by_id") @db.Uuid
+  issuedByName         String?       @map("issued_by_name") @db.VarChar(150)
+  paidAt               DateTime?     @map("paid_at") @db.Timestamptz(6)
+  voidedAt             DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById           String?       @map("voided_by_id") @db.Uuid
+  voidedByName         String?       @map("voided_by_name") @db.VarChar(150)
+  voidReason           String?       @map("void_reason") @db.VarChar(255)
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  customer     Customer?     @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
-  appointment  Appointment?  @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
-  items        InvoiceItem[]
-  taxes        InvoiceTax[]
-  tips         InvoiceTip[]
-  payments     Payment[]
-  creditNotes  CreditNote[]
-  giftVouchers GiftVoucher[]
-  commissions  Commission[]
+  branch          Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  customer        Customer?            @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  appointment     Appointment?         @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
+  items           InvoiceItem[]
+  taxes           InvoiceTax[]
+  tips            InvoiceTip[]
+  payments        Payment[]
+  creditNotes     CreditNote[]
+  giftVouchers    GiftVoucher[]
+  commissions     Commission[]
+  membership      CustomerMembership?  @relation("InvoiceMembershipDiscount", fields: [tenantId, customerMembershipId], references: [tenantId, id], onDelete: Restrict)
+  packagesSold    CustomerPackage[]
+  membershipsSold CustomerMembership[] @relation("MembershipSale")
+  packageUsages   PackageUsage[]
+  loyalty         LoyaltyTransaction[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, sequenceNumber])
@@ -1267,38 +1292,43 @@ model Invoice {
 /// A line of an invoice with its frozen price, discount, service charge and
 /// tax. line_total = net + service charge + tax (CHECK).
 model InvoiceItem {
-  id                  String          @id @default(uuid(7)) @db.Uuid
-  tenantId            String          @map("tenant_id") @db.Uuid
-  invoiceId           String          @map("invoice_id") @db.Uuid
-  sortOrder           Int             @default(0) @map("sort_order") @db.SmallInt
-  type                InvoiceItemType
-  serviceId           String?         @map("service_id") @db.Uuid
-  appointmentLineId   String?         @map("appointment_line_id") @db.Uuid
+  id                   String          @id @default(uuid(7)) @db.Uuid
+  tenantId             String          @map("tenant_id") @db.Uuid
+  invoiceId            String          @map("invoice_id") @db.Uuid
+  sortOrder            Int             @default(0) @map("sort_order") @db.SmallInt
+  type                 InvoiceItemType
+  serviceId            String?         @map("service_id") @db.Uuid
+  appointmentLineId    String?         @map("appointment_line_id") @db.Uuid
   /// Who performed the service (commissions, Phase 4).
-  employeeId          String?         @map("employee_id") @db.Uuid
+  employeeId           String?         @map("employee_id") @db.Uuid
   /// Frozen name of the service, voucher or custom item.
-  description         String          @db.VarChar(200)
-  quantity            Decimal         @db.Decimal(12, 3)
-  unitPrice           Decimal         @map("unit_price") @db.Decimal(14, 2)
+  description          String          @db.VarChar(200)
+  quantity             Decimal         @db.Decimal(12, 3)
+  unitPrice            Decimal         @map("unit_price") @db.Decimal(14, 2)
   /// The line discount as given.
-  discountType        DiscountType?   @map("discount_type")
-  discountValue       Decimal?        @map("discount_value") @db.Decimal(14, 4)
-  /// Line discount plus this line's share of the invoice discount.
-  discountAmount      Decimal         @map("discount_amount") @db.Decimal(14, 2)
-  netAmount           Decimal         @map("net_amount") @db.Decimal(14, 2)
-  serviceChargeAmount Decimal         @map("service_charge_amount") @db.Decimal(14, 2)
-  taxAmount           Decimal         @map("tax_amount") @db.Decimal(14, 2)
-  lineTotal           Decimal         @map("line_total") @db.Decimal(14, 2)
-  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  discountType         DiscountType?   @map("discount_type")
+  discountValue        Decimal?        @map("discount_value") @db.Decimal(14, 4)
+  /// Line discount, membership discount and this line's share of the invoice discount.
+  discountAmount       Decimal         @map("discount_amount") @db.Decimal(14, 2)
+  /// The membership discount on this line (part of discount_amount; Phase 5).
+  memberDiscountAmount Decimal         @default(0) @map("member_discount_amount") @db.Decimal(14, 2)
+  netAmount            Decimal         @map("net_amount") @db.Decimal(14, 2)
+  serviceChargeAmount  Decimal         @map("service_charge_amount") @db.Decimal(14, 2)
+  taxAmount            Decimal         @map("tax_amount") @db.Decimal(14, 2)
+  lineTotal            Decimal         @map("line_total") @db.Decimal(14, 2)
+  createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  invoice         Invoice          @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
-  service         Service?         @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
-  appointmentLine AppointmentLine? @relation(fields: [tenantId, appointmentLineId], references: [tenantId, id], onDelete: Restrict)
-  employee        Employee?        @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
-  taxes           InvoiceTax[]
-  creditNoteItems CreditNoteItem[]
-  giftVoucher     GiftVoucher?
-  commissions     Commission[]
+  invoice            Invoice             @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  service            Service?            @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  appointmentLine    AppointmentLine?    @relation(fields: [tenantId, appointmentLineId], references: [tenantId, id], onDelete: Restrict)
+  employee           Employee?           @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  taxes              InvoiceTax[]
+  creditNoteItems    CreditNoteItem[]
+  giftVoucher        GiftVoucher?
+  commissions        Commission[]
+  customerPackage    CustomerPackage?
+  customerMembership CustomerMembership?
+  packageUsages      PackageUsage[]
 
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
@@ -1383,6 +1413,7 @@ model Payment {
   giftVoucher       GiftVoucher?             @relation(fields: [tenantId, giftVoucherId], references: [tenantId, id], onDelete: Restrict)
   cashDrawerSession CashDrawerSession?       @relation(fields: [tenantId, cashDrawerSessionId], references: [tenantId, id], onDelete: Restrict)
   voucherEntries    GiftVoucherTransaction[]
+  loyaltyEntries    LoyaltyTransaction[]
 
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
@@ -1411,11 +1442,12 @@ model CreditNote {
   issuedByName       String?  @map("issued_by_name") @db.VarChar(150)
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  branch      Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  invoice     Invoice          @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  branch      Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  invoice     Invoice              @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
   items       CreditNoteItem[]
   payments    Payment[]
   commissions Commission[]
+  loyalty     LoyaltyTransaction[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, sequenceNumber])
@@ -1954,4 +1986,311 @@ model PayrollItem {
   @@index([tenantId, payrollId])
   @@index([tenantId, advanceId])
   @@map("payroll_items")
+}
+
+// =============================================================================
+// Phase 5 — packages, memberships and loyalty (packages, memberships and
+// loyalty modules)
+//
+// Each is sold through the point of sale as an invoice line (PACKAGE,
+// MEMBERSHIP) and becomes usable when that invoice is paid. Package sessions
+// and loyalty points are ledgers: a package item's `used` always equals the
+// sum of its usages (deferred trigger), and a client's points are the sum of
+// their loyalty transactions (each row's balance_after is set by a trigger
+// that serialises per client). Ledger rows are append-only.
+// =============================================================================
+
+enum CustomerPackageStatus {
+  /// Sold on an invoice that is not paid yet.
+  PENDING
+  ACTIVE
+  /// Stopped by hand or because its sale was refunded.
+  CANCELLED
+  /// Its sale was voided.
+  VOID
+
+  @@map("customer_package_status")
+}
+
+enum PackageUsageType {
+  /// A session used at checkout.
+  REDEEM
+  /// A session given back (the invoice that used it was voided).
+  RESTORE
+
+  @@map("package_usage_type")
+}
+
+enum CustomerMembershipStatus {
+  PENDING
+  ACTIVE
+  CANCELLED
+  VOID
+
+  @@map("customer_membership_status")
+}
+
+enum LoyaltyTransactionType {
+  EARN
+  REDEEM
+  REVERSAL
+  ADJUST
+  MERGE
+
+  @@map("loyalty_transaction_type")
+}
+
+/// A package in the catalogue (BR-P1): sessions of one or more services for one price.
+model ServicePackage {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  name         String   @db.VarChar(150)
+  description  String?  @db.VarChar(1000)
+  price        Decimal  @db.Decimal(14, 2)
+  /// Days it can be used from the day it is bought (that day included); null = no expiry.
+  validityDays Int?     @map("validity_days") @db.SmallInt
+  isActive     Boolean  @default(true) @map("is_active")
+  sortOrder    Int      @default(0) @map("sort_order") @db.SmallInt
+  createdById  String?  @map("created_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  services PackageService[]
+  sold     CustomerPackage[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, isActive])
+  @@map("service_packages")
+}
+
+/// A service in a package, with its number of sessions.
+model PackageService {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  packageId String   @map("package_id") @db.Uuid
+  serviceId String   @map("service_id") @db.Uuid
+  quantity  Int      @db.SmallInt
+  sortOrder Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  package ServicePackage @relation(fields: [tenantId, packageId], references: [tenantId, id], onDelete: Cascade)
+  service Service        @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, packageId, serviceId])
+  @@map("package_services")
+}
+
+/// A package a client bought: name, price, sessions and validity frozen at sale.
+model CustomerPackage {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  customerId      String                @map("customer_id") @db.Uuid
+  packageId       String                @map("package_id") @db.Uuid
+  /// The branch that sold it; sessions can be used at any branch.
+  branchId        String                @map("branch_id") @db.Uuid
+  name            String                @db.VarChar(150)
+  price           Decimal               @db.Decimal(14, 2)
+  status          CustomerPackageStatus @default(PENDING)
+  /// Local date of the sale.
+  purchasedOn     DateTime              @map("purchased_on") @db.Date
+  /// Last local date it can be used; null = no expiry. Can be extended.
+  expiresOn       DateTime?             @map("expires_on") @db.Date
+  invoiceId       String                @map("invoice_id") @db.Uuid
+  invoiceItemId   String                @map("invoice_item_id") @db.Uuid
+  cancelledAt     DateTime?             @map("cancelled_at") @db.Timestamptz(6)
+  cancelledById   String?               @map("cancelled_by_id") @db.Uuid
+  cancelledByName String?               @map("cancelled_by_name") @db.VarChar(150)
+  cancelReason    String?               @map("cancel_reason") @db.VarChar(255)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer    Customer              @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  package     ServicePackage        @relation(fields: [tenantId, packageId], references: [tenantId, id], onDelete: Restrict)
+  branch      Branch                @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  invoice     Invoice               @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  invoiceItem InvoiceItem           @relation(fields: [tenantId, invoiceItemId], references: [tenantId, id], onDelete: Restrict)
+  items       CustomerPackageItem[]
+  usages      PackageUsage[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, invoiceItemId])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, invoiceId])
+  @@map("customer_packages")
+}
+
+/// Sessions of one service in a client's package. `used` = Σ its usages (deferred trigger).
+model CustomerPackageItem {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  customerPackageId String   @map("customer_package_id") @db.Uuid
+  serviceId         String   @map("service_id") @db.Uuid
+  serviceName       String   @map("service_name") @db.VarChar(150)
+  quantity          Int      @db.SmallInt
+  used              Int      @default(0) @db.SmallInt
+  sortOrder         Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customerPackage CustomerPackage @relation(fields: [tenantId, customerPackageId], references: [tenantId, id], onDelete: Restrict)
+  service         Service         @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  usages          PackageUsage[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, customerPackageId, serviceId])
+  @@map("customer_package_items")
+}
+
+/// Append-only ledger of package sessions: + used at checkout, − given back on a void.
+model PackageUsage {
+  id                    String           @id @default(uuid(7)) @db.Uuid
+  tenantId              String           @map("tenant_id") @db.Uuid
+  customerPackageId     String           @map("customer_package_id") @db.Uuid
+  customerPackageItemId String           @map("customer_package_item_id") @db.Uuid
+  type                  PackageUsageType
+  /// Signed: positive for REDEEM, negative for RESTORE.
+  quantity              Int              @db.SmallInt
+  invoiceId             String           @map("invoice_id") @db.Uuid
+  /// The price-0 service line the session paid for.
+  invoiceItemId         String           @map("invoice_item_id") @db.Uuid
+  /// Who did the service.
+  employeeId            String?          @map("employee_id") @db.Uuid
+  /// RESTORE: the redemption it gives back.
+  reversesId            String?          @map("reverses_id") @db.Uuid
+  businessDate          DateTime         @map("business_date") @db.Date
+  actorUserId           String?          @map("actor_user_id") @db.Uuid
+  actorName             String?          @map("actor_name") @db.VarChar(150)
+  createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customerPackage CustomerPackage     @relation(fields: [tenantId, customerPackageId], references: [tenantId, id], onDelete: Restrict)
+  item            CustomerPackageItem @relation(fields: [tenantId, customerPackageItemId], references: [tenantId, id], onDelete: Restrict)
+  invoice         Invoice             @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  invoiceItem     InvoiceItem         @relation(fields: [tenantId, invoiceItemId], references: [tenantId, id], onDelete: Restrict)
+  employee        Employee?           @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  reverses        PackageUsage?       @relation("PackageUsageReversal", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict)
+  reversedBy      PackageUsage[]      @relation("PackageUsageReversal")
+
+  @@unique([tenantId, id])
+  @@index([tenantId, customerPackageId, createdAt])
+  @@index([tenantId, customerPackageItemId])
+  @@index([tenantId, invoiceId])
+  @@map("package_usages")
+}
+
+/// A membership plan (BR-P2): a discount on services for a number of months.
+model MembershipPlan {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  name           String   @db.VarChar(100)
+  description    String?  @db.VarChar(1000)
+  price          Decimal  @db.Decimal(14, 2)
+  durationMonths Int      @map("duration_months") @db.SmallInt
+  /// Percentage off services while current.
+  discountRate   Decimal  @map("discount_rate") @db.Decimal(7, 4)
+  isActive       Boolean  @default(true) @map("is_active")
+  sortOrder      Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sold   CustomerMembership[]
+
+  @@unique([tenantId, id])
+  @@map("membership_plans")
+}
+
+/// A membership a client bought; plan name, price and discount frozen at sale.
+/// A renewal bought early starts the day after the current one ends.
+model CustomerMembership {
+  id              String                   @id @default(uuid(7)) @db.Uuid
+  tenantId        String                   @map("tenant_id") @db.Uuid
+  customerId      String                   @map("customer_id") @db.Uuid
+  planId          String                   @map("plan_id") @db.Uuid
+  branchId        String                   @map("branch_id") @db.Uuid
+  planName        String                   @map("plan_name") @db.VarChar(100)
+  price           Decimal                  @db.Decimal(14, 2)
+  discountRate    Decimal                  @map("discount_rate") @db.Decimal(7, 4)
+  status          CustomerMembershipStatus @default(PENDING)
+  startsOn        DateTime                 @map("starts_on") @db.Date
+  endsOn          DateTime                 @map("ends_on") @db.Date
+  invoiceId       String                   @map("invoice_id") @db.Uuid
+  invoiceItemId   String                   @map("invoice_item_id") @db.Uuid
+  cancelledAt     DateTime?                @map("cancelled_at") @db.Timestamptz(6)
+  cancelledById   String?                  @map("cancelled_by_id") @db.Uuid
+  cancelledByName String?                  @map("cancelled_by_name") @db.VarChar(150)
+  cancelReason    String?                  @map("cancel_reason") @db.VarChar(255)
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer    Customer       @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  plan        MembershipPlan @relation(fields: [tenantId, planId], references: [tenantId, id], onDelete: Restrict)
+  branch      Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  invoice     Invoice        @relation("MembershipSale", fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  invoiceItem InvoiceItem    @relation(fields: [tenantId, invoiceItemId], references: [tenantId, id], onDelete: Restrict)
+  discounted  Invoice[]      @relation("InvoiceMembershipDiscount")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, invoiceItemId])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, invoiceId])
+  @@map("customer_memberships")
+}
+
+/// The business's loyalty programme (BR-P3), one row per business.
+model LoyaltyProgram {
+  tenantId        String   @id @map("tenant_id") @db.Uuid
+  name            String   @db.VarChar(100)
+  isEnabled       Boolean  @default(false) @map("is_enabled")
+  /// Money spent (net of discounts, before tax) for one point.
+  spendPerPoint   Decimal  @map("spend_per_point") @db.Decimal(14, 2)
+  /// Money one point pays.
+  pointValue      Decimal  @map("point_value") @db.Decimal(14, 2)
+  minRedeemPoints Int      @default(0) @map("min_redeem_points")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("loyalty_programs")
+}
+
+/// Append-only points ledger of a client. The balance is Σ points; each row's
+/// balance_after is set by a trigger under a per-client lock, and a REDEEM can
+/// never take it below zero.
+model LoyaltyTransaction {
+  id            String                 @id @default(uuid(7)) @db.Uuid
+  tenantId      String                 @map("tenant_id") @db.Uuid
+  customerId    String                 @map("customer_id") @db.Uuid
+  type          LoyaltyTransactionType
+  /// Signed: positive adds, negative takes.
+  points        Int
+  /// Set by the database (running sum).
+  balanceAfter  Int                    @default(0) @map("balance_after")
+  /// EARN: the spend it was earned on.
+  baseAmount    Decimal?               @map("base_amount") @db.Decimal(14, 2)
+  invoiceId     String?                @map("invoice_id") @db.Uuid
+  invoiceNumber String?                @map("invoice_number") @db.VarChar(40)
+  paymentId     String?                @map("payment_id") @db.Uuid
+  creditNoteId  String?                @map("credit_note_id") @db.Uuid
+  /// REVERSAL: the entry it takes back or gives back.
+  reversesId    String?                @map("reverses_id") @db.Uuid
+  branchId      String?                @map("branch_id") @db.Uuid
+  businessDate  DateTime               @map("business_date") @db.Date
+  /// ADJUST and MERGE: why.
+  reason        String?                @db.VarChar(255)
+  actorUserId   String?                @map("actor_user_id") @db.Uuid
+  actorName     String?                @map("actor_name") @db.VarChar(150)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customer   Customer             @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  invoice    Invoice?             @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  payment    Payment?             @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  creditNote CreditNote?          @relation(fields: [tenantId, creditNoteId], references: [tenantId, id], onDelete: Restrict)
+  reverses   LoyaltyTransaction?  @relation("LoyaltyReversal", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict)
+  reversedBy LoyaltyTransaction[] @relation("LoyaltyReversal")
+
+  @@unique([tenantId, id])
+  @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, invoiceId])
+  @@map("loyalty_transactions")
 }

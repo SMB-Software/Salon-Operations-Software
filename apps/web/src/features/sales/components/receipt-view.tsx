@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { useFormatContext } from '@/lib/session';
 import { useReceipt } from '../api/use-sales';
+import { discountRows } from '../lib/invoice';
 import { formatVoucherCode } from './sales-badges';
 
 /**
@@ -28,8 +29,7 @@ export function ReceiptView({ id }: { id: string }) {
   const ctx = { ...base, currency: invoice.currencyCode, timeZone: receipt.data.timezone };
   const fmt = (amount: string) => formatMoney(amount, ctx);
   const rows: [string, string][] = [['Subtotal', invoice.subtotal]];
-  if (compareMoney(invoice.discountTotal, '0') > 0)
-    rows.push(['Discount', `-${invoice.discountTotal}`]);
+  for (const [label, amount] of discountRows(invoice)) rows.push([label, `-${amount}`]);
   if (compareMoney(invoice.serviceChargeTotal, '0') > 0) {
     rows.push([
       `Service charge ${Number(invoice.serviceChargeRate ?? 0)}%`,
@@ -93,6 +93,11 @@ export function ReceiptView({ id }: { id: string }) {
                       Code {formatVoucherCode(item.giftVoucher.code)}
                     </span>
                   )}
+                  {item.packageRedemption && (
+                    <span className="block text-xs">
+                      Package session · {item.packageRedemption.packageName}
+                    </span>
+                  )}
                 </td>
                 <td className="py-0.5 text-right whitespace-nowrap">
                   {/* Before discounts, as the subtotal adds them up. */}
@@ -121,6 +126,9 @@ export function ReceiptView({ id }: { id: string }) {
             </div>
           )}
           {invoice.pricesIncludeTax && <p className="text-xs">Prices include tax.</p>}
+          {invoice.loyaltyPointsEarned > 0 && (
+            <p className="text-xs">Points earned: {invoice.loyaltyPointsEarned}</p>
+          )}
         </dl>
 
         {invoice.payments.length > 0 && (

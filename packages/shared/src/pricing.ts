@@ -12,16 +12,18 @@
  * Per line, in order:
  *  1. gross    = round(quantity × unit price)
  *  2. line discount (percentage of gross, or an amount), at most the gross
- *  3. invoice discount, shared across discountable lines in proportion to
+ *  3. membership discount (Phase 5): the client's member rate, on service
+ *     lines only, of what is left after the line discount
+ *  4. invoice discount, shared across discountable lines in proportion to
  *     what is left of each (largest remainder, so the shares add up exactly)
- *  4. after discounts the line is G. Gift voucher lines are not revenue (the
+ *  5. after discounts the line is G. Gift voucher lines are not revenue (the
  *     voucher is a liability until redeemed): no discount, service charge or tax.
- *  5. net      = G when prices exclude tax; G / (1 + Σ tax rates) when they include it
- *  6. service charge = round(net × service charge rate)
- *  7. each tax = round((net + service charge) × rate). Service charge is taxed.
+ *  6. net      = G when prices exclude tax; G / (1 + Σ tax rates) when they include it
+ *  7. service charge = round(net × service charge rate)
+ *  8. each tax = round((net + service charge) × rate). Service charge is taxed.
  *     With prices including tax, the tax inside G is exactly G − net (the last
  *     tax takes the rounding remainder), plus tax on the service charge.
- *  8. line total = net + service charge + Σ taxes
+ *  9. line total = net + service charge + Σ taxes
  */
 
 export const DISCOUNT_TYPES = ['PERCENT', 'AMOUNT'] as const;
@@ -33,7 +35,18 @@ export interface Discount {
   value: string;
 }
 
-export const INVOICE_ITEM_TYPES = ['SERVICE', 'GIFT_VOUCHER', 'CUSTOM'] as const;
+/**
+ * SERVICE: a service done (a package redemption is a SERVICE line at price 0).
+ * GIFT_VOUCHER: sells a voucher (a liability). CUSTOM: typed at the till.
+ * PACKAGE, MEMBERSHIP (Phase 5): sell a package of sessions or a membership.
+ */
+export const INVOICE_ITEM_TYPES = [
+  'SERVICE',
+  'GIFT_VOUCHER',
+  'CUSTOM',
+  'PACKAGE',
+  'MEMBERSHIP',
+] as const;
 export type InvoiceItemType = (typeof INVOICE_ITEM_TYPES)[number];
 
 export interface PricingTax {
@@ -58,6 +71,8 @@ export interface PricingInput {
   taxes: readonly PricingTax[];
   lines: readonly PricingLineInput[];
   invoiceDiscount?: Discount | null;
+  /** The client's membership discount (a percentage) on service lines, or null. */
+  memberDiscountRate?: string | null;
 }
 
 export interface PricedLineTax {
@@ -70,8 +85,10 @@ export interface PricedLineTax {
 
 export interface PricedLine {
   gross: string;
-  /** Line discount plus this line's share of the invoice discount. */
+  /** Line discount, membership discount and this line's share of the invoice discount. */
   discountAmount: string;
+  /** The membership discount (part of discountAmount). */
+  memberDiscountAmount: string;
   invoiceDiscountShare: string;
   netAmount: string;
   serviceChargeAmount: string;
@@ -95,6 +112,8 @@ export interface PricingResult {
   discountTotal: string;
   /** The invoice-level discount amount (part of discountTotal). */
   invoiceDiscountAmount: string;
+  /** The membership discount over all lines (part of discountTotal). */
+  memberDiscountTotal: string;
   netTotal: string;
   serviceChargeTotal: string;
   taxTotal: string;
@@ -191,6 +210,9 @@ function discountAmount(base: bigint, discount: Discount | null | undefined): bi
 /** Whether a line earns revenue (discounts, service charge and tax apply). */
 export const isRevenueItem = (type: InvoiceItemType): boolean => type !== 'GIFT_VOUCHER';
 
+/** Lines a membership discount applies to: services (not packages, memberships or vouchers). */
+export const isMemberDiscountable = (type: InvoiceItemType): boolean => type === 'SERVICE';
+
 // -----------------------------------------------------------------------------
 // Engine
 // -----------------------------------------------------------------------------
@@ -200,6 +222,10 @@ export function priceInvoice(input: PricingInput): PricingResult {
   const taxes = input.taxes.map((t) => ({ ...t, bp: toRate(t.rate) }));
   const taxRateSum = taxes.reduce((sum, t) => sum + t.bp, 0n);
   const serviceRate = input.serviceChargeRate ? toRate(input.serviceChargeRate) : 0n;
+  const memberRate = input.memberDiscountRate ? toRate(input.memberDiscountRate) : 0n;
+  if (memberRate > RATE_ONE) {
+    throw new PricingError('DISCOUNT_TOO_LARGE', 'A discount cannot be more than 100%');
+  }
 
   // 1–2. Gross and line discounts.
   const staged = input.lines.map((line) => {
@@ -208,22 +234,33 @@ export function priceInvoice(input: PricingInput): PricingResult {
       throw new PricingError('VOUCHER_NOT_DISCOUNTABLE', 'Gift vouchers cannot be discounted');
     }
     const lineDiscount = discountAmount(gross, line.discount);
-    return { line, gross, lineDiscount, afterLine: gross - lineDiscount };
+    // 3. Membership discount on what is left of a service line.
+    const afterLineDiscount = gross - lineDiscount;
+    const member = isMemberDiscountable(line.type)
+      ? divRound(afterLineDiscount * memberRate, RATE_ONE)
+      : 0n;
+    return {
+      line,
+      gross,
+      lineDiscount: lineDiscount + member,
+      member,
+      afterLine: afterLineDiscount - member,
+    };
   });
 
-  // 3. Invoice discount over revenue lines.
+  // 4. Invoice discount over revenue lines.
   const weights = staged.map((s) => (isRevenueItem(s.line.type) ? s.afterLine : 0n));
   const discountable = weights.reduce((a, b) => a + b, 0n);
   const invoiceDiscount = discountAmount(discountable, input.invoiceDiscount);
   const shares = allocate(invoiceDiscount, weights);
 
-  // 4–8. Net, service charge, taxes.
+  // 5–9. Net, service charge, taxes.
   const lines = staged.map((s, index) => {
     const share = shares[index]!;
     const g = s.afterLine - share;
     const revenue = isRevenueItem(s.line.type);
     if (!revenue) {
-      return priced(s.gross, s.lineDiscount + share, share, g, 0n, []);
+      return priced(s.gross, s.lineDiscount + share, s.member, share, g, 0n, []);
     }
 
     const net = input.pricesIncludeTax ? divRound(g * RATE_ONE, RATE_ONE + taxRateSum) : g;
@@ -245,7 +282,7 @@ export function priceInvoice(input: PricingInput): PricingResult {
         : divRound((net + serviceCharge) * tax.bp, RATE_ONE);
       return { tax, taxable: net + serviceCharge, amount };
     });
-    return priced(s.gross, s.lineDiscount + share, share, net, serviceCharge, lineTaxes);
+    return priced(s.gross, s.lineDiscount + share, s.member, share, net, serviceCharge, lineTaxes);
   });
 
   const sum = (pick: (l: (typeof lines)[number]) => bigint) =>
@@ -263,6 +300,7 @@ export function priceInvoice(input: PricingInput): PricingResult {
     subtotal: fromCents(sum((l) => l.gross)),
     discountTotal: fromCents(sum((l) => l.discount)),
     invoiceDiscountAmount: fromCents(invoiceDiscount),
+    memberDiscountTotal: fromCents(sum((l) => l.member)),
     netTotal: fromCents(sum((l) => l.net)),
     serviceChargeTotal: fromCents(sum((l) => l.serviceCharge)),
     taxTotal: fromCents(sum((l) => l.tax)),
@@ -274,6 +312,7 @@ export function priceInvoice(input: PricingInput): PricingResult {
 function priced(
   gross: bigint,
   discount: bigint,
+  member: bigint,
   share: bigint,
   net: bigint,
   serviceCharge: bigint,
@@ -284,6 +323,7 @@ function priced(
   return {
     gross,
     discount,
+    member,
     net,
     serviceCharge,
     tax,
@@ -292,6 +332,7 @@ function priced(
     out: {
       gross: fromCents(gross),
       discountAmount: fromCents(discount),
+      memberDiscountAmount: fromCents(member),
       invoiceDiscountShare: fromCents(share),
       netAmount: fromCents(net),
       serviceChargeAmount: fromCents(serviceCharge),

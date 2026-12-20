@@ -1,6 +1,16 @@
 import type { CheckoutSettings } from '@salon/shared';
 import { describe, expect, it } from 'vitest';
-import { type Cart, EMPTY_CART, priceCart, tipTotal, toCheckoutItems } from './cart';
+import {
+  type Cart,
+  EMPTY_CART,
+  needsClient,
+  payInstead,
+  priceCart,
+  sessionsInCart,
+  tipTotal,
+  toCheckoutItems,
+  withSession,
+} from './cart';
 
 const settings: CheckoutSettings = {
   branchId: 'b1',
@@ -110,5 +120,64 @@ describe('cart', () => {
         ],
       }),
     ).toBe('200.00');
+  });
+});
+
+describe('cart: packages, memberships and member discount (Phase 5)', () => {
+  const plain = { ...settings, serviceChargeRate: null, taxes: [] };
+  const goldPlan = {
+    key: 'l2',
+    type: 'MEMBERSHIP' as const,
+    description: 'Gold membership',
+    unitPrice: '6000.00',
+    quantity: 1,
+    membershipPlanId: 'plan1',
+    employeeId: null,
+    discount: null,
+  };
+
+  it('takes the member discount off services only', () => {
+    const cart: Cart = { ...EMPTY_CART, lines: [haircut, goldPlan] };
+    const pricing = priceCart(cart, plain, '10');
+    expect(pricing.ok && pricing.result).toMatchObject({
+      memberDiscountTotal: '250.00',
+      total: '8250.00',
+    });
+    expect(priceCart(cart, plain).result?.total).toBe('8500.00');
+  });
+
+  it('pays a service with a package session, and can put the price back', () => {
+    const session = { customerPackageItemId: 'cpi1', packageName: 'Five haircuts' };
+    const used = withSession({ ...haircut, discount: { type: 'PERCENT', value: '10' } }, session);
+    expect(used).toMatchObject({ unitPrice: '0.00', discount: null });
+    const cart: Cart = { ...EMPTY_CART, lines: [used] };
+    expect(priceCart(cart, plain, '10').result?.total).toBe('0.00');
+    expect(sessionsInCart(cart, 'cpi1')).toBe(1);
+    expect(needsClient(cart)).toBe(true);
+    expect(toCheckoutItems(cart)).toEqual([
+      {
+        type: 'SERVICE',
+        serviceId: 's1',
+        employeeId: 'e1',
+        quantity: 1,
+        customerPackageItemId: 'cpi1',
+      },
+    ]);
+    expect(payInstead(used)).toMatchObject({ unitPrice: '2500.00', session: null });
+  });
+
+  it('sends packages and memberships by catalogue id', () => {
+    const cart: Cart = {
+      ...EMPTY_CART,
+      lines: [
+        goldPlan,
+        { ...goldPlan, key: 'l3', type: 'PACKAGE', membershipPlanId: undefined, packageId: 'p1' },
+      ],
+    };
+    expect(toCheckoutItems(cart)).toEqual([
+      { type: 'MEMBERSHIP', membershipPlanId: 'plan1' },
+      { type: 'PACKAGE', packageId: 'p1' },
+    ]);
+    expect(needsClient({ ...EMPTY_CART, lines: [haircut] })).toBe(false);
   });
 });

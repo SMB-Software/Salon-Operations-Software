@@ -17,7 +17,10 @@ import { CommissionsModule } from './modules/commissions/commissions.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
 import { EmployeesModule } from './modules/employees/employees.module.js';
 import { HealthModule } from './modules/health/health.module.js';
+import { LoyaltyModule } from './modules/loyalty/loyalty.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
+import { MembershipsModule } from './modules/memberships/memberships.module.js';
+import { PackagesModule } from './modules/packages/packages.module.js';
 import { PayrollModule } from './modules/payroll/payroll.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
@@ -64,6 +67,10 @@ import { UsersModule } from './modules/users/users.module.js';
     // Phase 4: employee compensation
     CommissionsModule,
     PayrollModule,
+    // Phase 5: packages, memberships, loyalty
+    PackagesModule,
+    MembershipsModule,
+    LoyaltyModule,
     HealthModule,
   ],
   providers: [

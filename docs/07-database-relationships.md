@@ -241,9 +241,46 @@ erDiagram
 | commissions → invoice, line, credit note, rule, payroll, employee, branch | RESTRICT  | The ledger is permanent; rules are switched off, not deleted          |
 | payroll items → advance; advances, structures, payrolls → employee        | RESTRICT  | Staff are soft-deleted; pay history stays                             |
 
-## Target domain model (Phases 5–6, planned)
+## Phase 5: implemented schema
 
-A planning diagram for the parts not yet implemented (Phases 2–4 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
+Composite `(tenant_id, …)` keys as before. Sold packages and memberships, the session ledger and the points ledger are permanent history, so relationships into them are `RESTRICT`; only a package's catalogue sessions are replaced as a set.
+
+```mermaid
+erDiagram
+    service_packages ||--|{ package_services : includes
+    services ||--o{ package_services : "session of"
+    service_packages ||--o{ customer_packages : "sold as"
+    customers ||--o{ customer_packages : owns
+    invoice_items ||--o| customer_packages : "sold on"
+    customer_packages ||--|{ customer_package_items : sessions
+    services ||--o{ customer_package_items : "session of"
+    customer_package_items ||--o{ package_usages : "used by"
+    invoice_items ||--o{ package_usages : "used on"
+    employees |o--o{ package_usages : "work done by"
+    package_usages |o--o| package_usages : "given back by"
+    membership_plans ||--o{ customer_memberships : "sold as"
+    customers ||--o{ customer_memberships : holds
+    invoice_items ||--o| customer_memberships : "sold on"
+    customer_memberships |o--o{ invoices : "discounted"
+    customers ||--o{ loyalty_transactions : ledger
+    invoices |o--o{ loyalty_transactions : "earned on"
+    payments |o--o| loyalty_transactions : "spent by"
+    credit_notes |o--o{ loyalty_transactions : "taken back by"
+    loyalty_transactions |o--o{ loyalty_transactions : "reversed by"
+```
+
+### Referential actions (Phase 5)
+
+| Relationship                                                                                    | On delete | Reason                                                    |
+| ----------------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------- |
+| package services → package                                                                      | CASCADE   | Replaced as a set with the package                        |
+| customer packages and memberships → client, catalogue, invoice, line; items → package, service  | RESTRICT  | What was sold is permanent; catalogue entries are retired |
+| usages → package, item, invoice, line, employee; points → client, invoice, payment, credit note | RESTRICT  | Ledgers are permanent (corrections are new rows)          |
+| invoices → customer membership                                                                  | RESTRICT  | The sale keeps the membership that priced it              |
+
+## Target domain model (Phase 6, planned)
+
+A planning diagram for the parts not yet implemented (Phases 2–5 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
 
 ```mermaid
 erDiagram
@@ -265,11 +302,6 @@ erDiagram
     invoices ||--|{ invoice_items : lines
     invoices ||--o{ payments : "paid by"
     payment_methods ||--o{ payments : via
-
-    service_packages ||--|{ package_services : includes
-    customers ||--o{ customer_packages : owns
-    customer_packages ||--o{ package_usages : "used in"
-    customers ||--o{ loyalty_transactions : ledger
 
     products ||--o{ stock_movements : moves
     branches ||--o{ stock_movements : at

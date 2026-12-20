@@ -30,8 +30,22 @@ export const PAYMENT_METHOD_TYPES = [
   'QR',
   'GIFT_VOUCHER',
   'OTHER',
+  'LOYALTY_POINTS',
 ] as const;
 export type PaymentMethodType = (typeof PAYMENT_METHOD_TYPES)[number];
+
+/**
+ * Types a business can add methods of. LOYALTY_POINTS (Phase 5) is managed by
+ * the loyalty programme: its method is created when the programme is enabled.
+ */
+export const MANUAL_PAYMENT_METHOD_TYPES = [
+  'CASH',
+  'CARD',
+  'BANK_TRANSFER',
+  'QR',
+  'GIFT_VOUCHER',
+  'OTHER',
+] as const satisfies readonly PaymentMethodType[];
 
 export interface PaymentMethod {
   id: string;
@@ -83,6 +97,8 @@ export interface InvoiceItem {
   /** The line discount as given; the invoice discount share is in discountAmount. */
   discount: Discount | null;
   discountAmount: string;
+  /** The client's membership discount on this line (part of discountAmount). */
+  memberDiscountAmount: string;
   netAmount: string;
   serviceChargeAmount: string;
   taxAmount: string;
@@ -90,6 +106,12 @@ export interface InvoiceItem {
   taxes: InvoiceItemTax[];
   /** The voucher this line sold. */
   giftVoucher: { id: string; code: string } | null;
+  /** The client package this line sold (PACKAGE lines). */
+  soldPackage: { id: string; name: string } | null;
+  /** The membership this line sold (MEMBERSHIP lines). */
+  soldMembership: { id: string; planName: string } | null;
+  /** The package whose session paid for this service (a price-0 SERVICE line). */
+  packageRedemption: { customerPackageId: string; packageName: string } | null;
   /** Credited so far by refunds. */
   refundedAmount: string;
 }
@@ -116,6 +138,8 @@ export interface Payment {
   /** Card approval code, transfer reference... */
   reference: string | null;
   giftVoucherCode: string | null;
+  /** Loyalty point payments: the points taken (or given back, on a reversal). */
+  loyaltyPoints: number | null;
   /** Refunds: the credit note they pay out (null for reversals of a voided invoice). */
   creditNoteId: string | null;
   businessDate: string;
@@ -188,6 +212,10 @@ export interface Invoice extends InvoiceSummary {
   voidedAt: string | null;
   voidedBy: { userId: string | null; name: string | null } | null;
   voidReason: string | null;
+  /** The membership whose discount was applied, frozen as it was then. */
+  membership: { id: string; planName: string; discountRate: string } | null;
+  /** Loyalty points this invoice earned, net of reversals. */
+  loyaltyPointsEarned: number;
 }
 
 /** GET /sales/invoices/:id/receipt: the invoice plus what is printed around it. */

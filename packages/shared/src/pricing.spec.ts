@@ -292,3 +292,81 @@ describe('splitRefund', () => {
     });
   });
 });
+
+describe('membership discount (Phase 5)', () => {
+  it('takes the member rate off service lines only, after the line discount', () => {
+    const result = priceInvoice(
+      base({
+        memberDiscountRate: '10',
+        lines: [
+          {
+            type: 'SERVICE',
+            quantity: '1',
+            unitPrice: '2500',
+            discount: { type: 'AMOUNT', value: '500' },
+          },
+          { type: 'CUSTOM', quantity: '1', unitPrice: '1000' },
+          { type: 'PACKAGE', quantity: '1', unitPrice: '10000' },
+          { type: 'GIFT_VOUCHER', quantity: '1', unitPrice: '5000' },
+        ],
+      }),
+    );
+    expect(result.lines.map((l) => l.memberDiscountAmount)).toEqual([
+      '200.00',
+      '0.00',
+      '0.00',
+      '0.00',
+    ]);
+    expect(result.lines[0]!.discountAmount).toBe('700.00');
+    expect(result.lines[0]!.netAmount).toBe('1800.00');
+    expect(result.memberDiscountTotal).toBe('200.00');
+    expect(result.discountTotal).toBe('700.00');
+    expectConsistent(result);
+  });
+
+  it('applies before the invoice discount, which shares what is left', () => {
+    const result = priceInvoice(
+      base({
+        memberDiscountRate: '20',
+        invoiceDiscount: { type: 'PERCENT', value: '10' },
+        taxes: [VAT],
+        lines: [
+          { type: 'SERVICE', quantity: '1', unitPrice: '1000' },
+          { type: 'CUSTOM', quantity: '1', unitPrice: '1000' },
+        ],
+      }),
+    );
+    // Service: 1000 − 200 member = 800; custom 1000. Invoice 10% of 1800 = 180.
+    expect(result.invoiceDiscountAmount).toBe('180.00');
+    expect(result.lines[0]!.netAmount).toBe('720.00');
+    expect(result.lines[1]!.netAmount).toBe('900.00');
+    expect(result.memberDiscountTotal).toBe('200.00');
+    expect(result.discountTotal).toBe('380.00');
+    expectConsistent(result);
+  });
+
+  it('gives nothing on a package redemption (a price-0 line) and refuses more than 100%', () => {
+    const result = priceInvoice(
+      base({
+        memberDiscountRate: '15',
+        lines: [{ type: 'SERVICE', quantity: '1', unitPrice: '0' }],
+      }),
+    );
+    expect(result.total).toBe('0.00');
+    expect(result.memberDiscountTotal).toBe('0.00');
+    expect(() => priceInvoice(base({ memberDiscountRate: '100.5' }))).toThrow(PricingError);
+  });
+
+  it('works with prices that include tax', () => {
+    const result = priceInvoice(
+      base({
+        pricesIncludeTax: true,
+        memberDiscountRate: '10',
+        taxes: [VAT, SSCL],
+        lines: [{ type: 'SERVICE', quantity: '3', unitPrice: '1999.99' }],
+      }),
+    );
+    expect(result.lines[0]!.memberDiscountAmount).toBe('600.00');
+    expectConsistent(result);
+  });
+});

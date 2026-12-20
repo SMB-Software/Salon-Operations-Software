@@ -41,7 +41,7 @@ export interface NavGroup {
 }
 
 /** The phase whose modules are currently live. Bump as phases ship. */
-export const CURRENT_PHASE = 4;
+export const CURRENT_PHASE = 5;
 
 export const navigation: NavGroup[] = [
   {
@@ -129,7 +129,14 @@ export const navigation: NavGroup[] = [
         permission: ['payroll.view', 'payroll.view-own'],
         phase: 4,
       },
-      { title: 'Packages', key: 'packages', href: '/packages', icon: Gift, phase: 5 },
+      {
+        title: 'Packages & loyalty',
+        key: 'packages',
+        href: '/packages',
+        icon: Gift,
+        permission: ['packages.view', 'memberships.view', 'loyalty.view'],
+        phase: 5,
+      },
       { title: 'Inventory', key: 'inventory', href: '/inventory', icon: Boxes, phase: 6 },
       { title: 'Expenses', key: 'expenses', href: '/expenses', icon: Receipt, phase: 7 },
       {

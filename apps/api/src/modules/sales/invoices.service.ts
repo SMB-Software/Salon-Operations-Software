@@ -50,6 +50,7 @@ import { formatDocumentNumber } from './numbering.js';
 import { PaymentsService, type Till } from './payments.service.js';
 import { INVOICE_EVENTS, type InvoiceEvent } from './sales.events.js';
 import type { CreditedInvoice, InvoiceSettlementParticipant } from './sales.participants.js';
+import { type RedeemableItem, SalesPorts } from './sales.ports.js';
 import { SalesSettingsService } from './sales-settings.service.js';
 
 type Tx = TenantTransaction;
@@ -64,6 +65,8 @@ interface ResolvedLine {
   description: string;
   quantity: number;
   unitPrice: string;
+  /** A package session pays for this service line (its price is then 0). */
+  redemption: { customerPackageItemId: string } | null;
 }
 
 const money = (value: Prisma.Decimal) => value.toFixed(2);
@@ -94,6 +97,7 @@ export class InvoicesService implements OnModuleInit {
     private readonly employees: EmployeesService,
     private readonly services: ServicesService,
     private readonly appointments: AppointmentsService,
+    private readonly ports: SalesPorts,
   ) {}
 
   onModuleInit(): void {
@@ -301,6 +305,9 @@ export class InvoicesService implements OnModuleInit {
       throw businessRule('BRANCH_INACTIVE', 'This branch is closed for sales');
     }
     const discounted = Boolean(dto.discount) || dto.items.some((i) => i.discount);
+    if (dto.items.some((i) => i.customerPackageItemId && i.discount)) {
+      throw businessRule('REDEMPTION_NOT_DISCOUNTABLE', 'A package session is already paid for');
+    }
     if (discounted && !RequestContext.hasPermission('sales.discount')) {
       throw new ReasonedException(
         HttpStatus.FORBIDDEN,
@@ -315,8 +322,12 @@ export class InvoicesService implements OnModuleInit {
     const customerId = dto.customerId ?? appointment?.customerId ?? null;
     if (customerId) await this.customers.requireActive(tx, customerId);
     const guestName = customerId ? null : (dto.guestName ?? appointment?.guestName ?? null);
+    const businessDate = localDate(new Date(), branch.effectiveTimezone);
 
-    const lines = await this.resolveLines(tx, branch, dto.items, appointment);
+    const lines = await this.resolveLines(tx, branch, dto.items, appointment, {
+      customerId,
+      businessDate,
+    });
     const tips = dto.tips ?? [];
     if (new Set(tips.map((t) => t.employeeId)).size !== tips.length) {
       throw businessRule('DUPLICATE_TIP', 'Give each person one tip amount');
@@ -325,7 +336,6 @@ export class InvoicesService implements OnModuleInit {
       ...lines.flatMap((l) => (l.employeeId ? [l.employeeId] : [])),
       ...tips.map((t) => t.employeeId),
     ]);
-    const businessDate = localDate(new Date(), branch.effectiveTimezone);
     for (const line of lines) {
       const expiresOn = line.item.giftVoucher?.expiresOn;
       if (expiresOn && expiresOn < businessDate) {
@@ -334,7 +344,12 @@ export class InvoicesService implements OnModuleInit {
     }
 
     // Price the cart with the shared engine (the till shows the same figures).
+    // Members get their membership's discount on services automatically.
     const context = await this.settings.pricingContext(tx, branch);
+    const member =
+      customerId && this.ports.memberships
+        ? await this.ports.memberships.memberDiscount(tx, customerId, businessDate)
+        : null;
     const priced = price(() =>
       priceInvoice({
         pricesIncludeTax: context.pricesIncludeTax,
@@ -347,8 +362,11 @@ export class InvoicesService implements OnModuleInit {
           discount: l.item.discount ?? null,
         })),
         invoiceDiscount: dto.discount ?? null,
+        memberDiscountRate: member?.rate ?? null,
       }),
     );
+    const memberDiscounted =
+      member && new Prisma.Decimal(priced.memberDiscountTotal).greaterThan(0);
     if (dto.expectedTotal && !new Prisma.Decimal(dto.expectedTotal).equals(priced.total)) {
       throw conflict(
         'TOTAL_CHANGED',
@@ -370,6 +388,7 @@ export class InvoicesService implements OnModuleInit {
           customerId,
           guestName,
           appointmentId: appointment?.id ?? null,
+          customerMembershipId: memberDiscounted ? member.customerMembershipId : null,
           currencyCode: context.currencyCode,
           pricesIncludeTax: context.pricesIncludeTax,
           serviceChargeRate: context.serviceChargeRate,
@@ -395,7 +414,7 @@ export class InvoicesService implements OnModuleInit {
       }
       throw error;
     }
-    await this.writeLines(tx, invoice, branch, lines, priced, customerId);
+    await this.writeLines(tx, invoice, branch, lines, priced, customerId, businessDate);
     if (tips.length) {
       await tx.invoiceTip.createMany({
         data: tips.map((t) => ({
@@ -423,6 +442,10 @@ export class InvoicesService implements OnModuleInit {
         tipTotal: money(tipTotal),
         items: lines.length,
         paid,
+        ...(memberDiscounted ? { memberDiscount: priced.memberDiscountTotal } : {}),
+        ...(lines.some((l) => l.redemption)
+          ? { packageSessions: lines.filter((l) => l.redemption).length }
+          : {}),
       },
       metadata: discounted
         ? { discountTotal: priced.discountTotal, discountReason: dto.discountReason ?? null }
@@ -455,17 +478,30 @@ export class InvoicesService implements OnModuleInit {
 
   /**
    * Prices come from the API, never the till: appointment lines keep their
-   * quoted price, other services take today's branch price, and only custom
-   * items and voucher values are typed in.
+   * quoted price, other services take today's branch price, packages and
+   * memberships their catalogue price, a service paid with a package session
+   * is 0, and only custom items and voucher values are typed in.
    */
   private async resolveLines(
     tx: Tx,
     branch: SalesBranch,
     items: readonly CheckoutItemDto[],
     appointment: AppointmentRow | null,
+    sale: { customerId: string | null; businessDate: string },
   ): Promise<ResolvedLine[]> {
+    const needsClient = items.some(
+      (i) => i.type === 'PACKAGE' || i.type === 'MEMBERSHIP' || i.customerPackageItemId,
+    );
+    if (needsClient && !sale.customerId) {
+      throw businessRule(
+        'CLIENT_REQUIRED',
+        'Packages, memberships and package sessions belong to a client: choose the client first',
+      );
+    }
+    const redeemable = await this.redeemable(tx, items, sale);
     const fromCatalogue = items.filter(
-      (i) => i.type === 'SERVICE' && !i.appointmentLineId && i.serviceId,
+      (i) =>
+        i.type === 'SERVICE' && !i.appointmentLineId && !i.customerPackageItemId && i.serviceId,
     );
     const catalogue = fromCatalogue.length
       ? await this.services.forBooking(
@@ -475,11 +511,19 @@ export class InvoicesService implements OnModuleInit {
         )
       : new Map();
     const usedLines = new Set<string>();
+    const quotes = await this.quotes(tx, items);
 
-    return items.map((item): ResolvedLine => {
+    return items.map((item, index): ResolvedLine => {
       const quantity = item.quantity ?? 1;
+      const base = { item, appointmentLineId: null, quantity, redemption: null };
       switch (item.type) {
         case 'SERVICE': {
+          const session = item.customerPackageItemId
+            ? redeemable.get(item.customerPackageItemId)!
+            : null;
+          const redemption = session
+            ? { customerPackageItemId: item.customerPackageItemId! }
+            : null;
           if (item.appointmentLineId) {
             const line = appointment?.lines.find((l) => l.id === item.appointmentLineId);
             if (!line || (item.serviceId && item.serviceId !== line.serviceId)) {
@@ -492,26 +536,52 @@ export class InvoicesService implements OnModuleInit {
               throw businessRule('DUPLICATE_LINE', 'Each booked service can be billed once');
             }
             usedLines.add(line.id);
+            if (session && session.serviceId !== line.serviceId) throw sessionMismatch(session);
             return {
-              item,
+              ...base,
               serviceId: line.serviceId,
               appointmentLineId: line.id,
               employeeId: item.employeeId ?? line.employeeId,
               description: line.service.name,
-              quantity,
-              unitPrice: money(line.price),
+              unitPrice: session ? '0.00' : money(line.price),
+              redemption,
+            };
+          }
+          if (session) {
+            if (item.serviceId && item.serviceId !== session.serviceId) {
+              throw sessionMismatch(session);
+            }
+            return {
+              ...base,
+              serviceId: session.serviceId,
+              employeeId: item.employeeId ?? null,
+              description: session.serviceName,
+              unitPrice: '0.00',
+              redemption,
             };
           }
           if (!item.serviceId) throw businessRule('SERVICE_REQUIRED', 'Choose the service sold');
           const service = catalogue.get(item.serviceId)!;
           return {
-            item,
+            ...base,
             serviceId: service.id,
-            appointmentLineId: null,
             employeeId: item.employeeId ?? null,
             description: service.name,
-            quantity,
             unitPrice: money(service.price),
+          };
+        }
+        case 'PACKAGE':
+        case 'MEMBERSHIP': {
+          if (quantity !== 1) {
+            throw businessRule('ONE_PER_LINE', 'Sell each package or membership on its own line');
+          }
+          const quote = quotes.get(index)!;
+          return {
+            ...base,
+            serviceId: null,
+            employeeId: item.employeeId ?? null,
+            description: quote.description,
+            unitPrice: quote.unitPrice,
           };
         }
         case 'CUSTOM':
@@ -519,12 +589,10 @@ export class InvoicesService implements OnModuleInit {
             throw businessRule('ITEM_DETAILS_REQUIRED', 'Give the item a name and a price');
           }
           return {
-            item,
+            ...base,
             serviceId: null,
-            appointmentLineId: null,
             employeeId: item.employeeId ?? null,
             description: item.description,
-            quantity,
             unitPrice: item.unitPrice,
           };
         case 'GIFT_VOUCHER':
@@ -535,16 +603,60 @@ export class InvoicesService implements OnModuleInit {
             throw businessRule('ONE_VOUCHER_PER_LINE', 'Sell each gift voucher on its own line');
           }
           return {
-            item,
+            ...base,
             serviceId: null,
-            appointmentLineId: null,
             employeeId: null,
             description: item.description ?? 'Gift voucher',
-            quantity,
             unitPrice: item.unitPrice,
           };
       }
     });
+  }
+
+  /** Package sessions the cart uses, checked together (totals per item) and locked. */
+  private async redeemable(
+    tx: Tx,
+    items: readonly CheckoutItemDto[],
+    sale: { customerId: string | null; businessDate: string },
+  ): Promise<Map<string, RedeemableItem>> {
+    const totals = new Map<string, number>();
+    for (const item of items) {
+      if (!item.customerPackageItemId) continue;
+      if (item.type !== 'SERVICE') {
+        throw businessRule('SERVICE_REQUIRED', 'A package session pays for a service');
+      }
+      const id = item.customerPackageItemId;
+      totals.set(id, (totals.get(id) ?? 0) + (item.quantity ?? 1));
+    }
+    if (!totals.size) return new Map();
+    return this.ports.packages().checkRedemptions(tx, {
+      customerId: sale.customerId!,
+      businessDate: sale.businessDate,
+      redemptions: [...totals].map(([customerPackageItemId, quantity]) => ({
+        customerPackageItemId,
+        quantity,
+      })),
+    });
+  }
+
+  /** Catalogue names and prices of the packages and memberships sold, by line index. */
+  private async quotes(
+    tx: Tx,
+    items: readonly CheckoutItemDto[],
+  ): Promise<Map<number, { description: string; unitPrice: string }>> {
+    const quotes = new Map<number, { description: string; unitPrice: string }>();
+    for (const [index, item] of items.entries()) {
+      if (item.type === 'PACKAGE') {
+        if (!item.packageId) throw businessRule('PACKAGE_REQUIRED', 'Choose the package sold');
+        quotes.set(index, await this.ports.packages().quotePackage(tx, item.packageId));
+      } else if (item.type === 'MEMBERSHIP') {
+        if (!item.membershipPlanId) {
+          throw businessRule('PLAN_REQUIRED', 'Choose the membership plan sold');
+        }
+        quotes.set(index, await this.ports.membershipSales().quotePlan(tx, item.membershipPlanId));
+      }
+    }
+    return quotes;
   }
 
   /** Lines with their frozen figures and taxes, and the vouchers they sell. */
@@ -555,6 +667,7 @@ export class InvoicesService implements OnModuleInit {
     lines: readonly ResolvedLine[],
     priced: PricingResult,
     customerId: string | null,
+    businessDate: string,
   ): Promise<void> {
     for (const [index, line] of lines.entries()) {
       const figures = priced.lines[index]!;
@@ -573,6 +686,7 @@ export class InvoicesService implements OnModuleInit {
           discountType: line.item.discount?.type ?? null,
           discountValue: line.item.discount?.value ?? null,
           discountAmount: figures.discountAmount,
+          memberDiscountAmount: figures.memberDiscountAmount,
           netAmount: figures.netAmount,
           serviceChargeAmount: figures.serviceChargeAmount,
           taxAmount: figures.taxAmount,
@@ -595,6 +709,32 @@ export class InvoicesService implements OnModuleInit {
       }
       if (line.item.type === 'GIFT_VOUCHER') {
         await this.vouchersIssue(tx, invoice, branch, line, item.id, customerId);
+      }
+      const sold = {
+        invoiceId: invoice.id,
+        invoiceItemId: item.id,
+        branchId: branch.id,
+        customerId: customerId!,
+        businessDate,
+        unitPrice: line.unitPrice,
+      };
+      if (line.item.type === 'PACKAGE') {
+        await this.ports.packages().sellPackage(tx, { ...sold, packageId: line.item.packageId! });
+      }
+      if (line.item.type === 'MEMBERSHIP') {
+        await this.ports
+          .membershipSales()
+          .sellMembership(tx, { ...sold, planId: line.item.membershipPlanId! });
+      }
+      if (line.redemption) {
+        await this.ports.packages().redeem(tx, {
+          customerPackageItemId: line.redemption.customerPackageItemId,
+          quantity: line.quantity,
+          invoiceId: invoice.id,
+          invoiceItemId: item.id,
+          employeeId: line.employeeId,
+          businessDate,
+        });
       }
     }
   }
@@ -652,6 +792,10 @@ export class InvoicesService implements OnModuleInit {
     const where = { tenantId: invoice.tenantId, invoiceId: invoice.id };
     const items = await tx.invoiceItem.findMany({ where, orderBy: { sortOrder: 'asc' } });
     const tips = await tx.invoiceTip.findMany({ where });
+    const payments = await tx.payment.findMany({
+      where: { ...where, kind: 'PAYMENT' },
+      orderBy: { createdAt: 'asc' },
+    });
     const settled = {
       ...correction(invoice, timeZone),
       lines: items.map((i) => ({
@@ -664,6 +808,7 @@ export class InvoicesService implements OnModuleInit {
         netAmount: money(i.netAmount),
       })),
       tips: tips.map((t) => ({ employeeId: t.employeeId, amount: money(t.amount) })),
+      payments: payments.map((p) => ({ methodType: p.methodType, amount: money(p.amount) })),
     };
     for (const participant of this.participants) await participant.invoicePaid(tx, settled);
   }
@@ -713,6 +858,7 @@ const correction = (invoice: Invoice, timeZone: string) => ({
   invoiceId: invoice.id,
   number: invoice.number,
   branchId: invoice.branchId,
+  customerId: invoice.customerId,
   businessDate: localDate(new Date(), timeZone),
 });
 
@@ -720,6 +866,12 @@ export const till = (branch: SalesBranch): Till => ({
   branchId: branch.id,
   timeZone: branch.effectiveTimezone,
 });
+
+const sessionMismatch = (session: RedeemableItem) =>
+  businessRule(
+    'PACKAGE_SERVICE_MISMATCH',
+    `The session from "${session.packageName}" is for ${session.serviceName}`,
+  );
 
 /** Engine rule violations → 422 with the engine's reason. */
 function price(run: () => PricingResult): PricingResult {

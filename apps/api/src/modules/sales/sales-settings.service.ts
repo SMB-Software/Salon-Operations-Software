@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { PricingTax } from '@salon/shared';
 import { RequestContext } from '../../common/context/request-context.js';
 import { isUniqueViolation } from '../../common/errors/database-errors.js';
-import { conflict } from '../../common/errors/reasoned.exception.js';
+import { businessRule, conflict } from '../../common/errors/reasoned.exception.js';
 import { PrismaService, type TenantTransaction } from '../../database/prisma.service.js';
 import type {
   Branch,
@@ -140,6 +140,13 @@ export class SalesSettingsService {
         where: { id, tenantId: RequestContext.requireTenantId() },
       });
       if (!before) throw new NotFoundException('Payment method not found');
+      if (before.type === 'LOYALTY_POINTS' && dto.isActive !== undefined) {
+        // On while the loyalty programme is, off while it is not.
+        throw businessRule(
+          'SYSTEM_METHOD',
+          'Loyalty points are switched on or off with the loyalty programme',
+        );
+      }
       const row = await this.guardName(() => tx.paymentMethod.update({ where: { id }, data: dto }));
       const diff = diffSnapshots(before, { ...dto });
       if (diff) {
@@ -196,6 +203,39 @@ export class SalesSettingsService {
     return tx.paymentMethod.findMany({
       where: { tenantId: RequestContext.requireTenantId() },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  /**
+   * Turns the business's method of a system-managed type (loyalty points) on
+   * or off, creating it the first time. Called by the loyalty programme.
+   */
+  async setSystemMethod(
+    tx: Tx,
+    type: PaymentMethodType,
+    name: string,
+    isActive: boolean,
+  ): Promise<void> {
+    await this.ensureDefaults(tx);
+    const tenantId = RequestContext.requireTenantId();
+    const existing = await tx.paymentMethod.findFirst({ where: { tenantId, type } });
+    if (existing) {
+      if (existing.isActive !== isActive) {
+        await tx.paymentMethod.update({ where: { id: existing.id }, data: { isActive } });
+      }
+      return;
+    }
+    if (!isActive) return;
+    const taken = await tx.paymentMethod.count({
+      where: { tenantId, name: { equals: name, mode: 'insensitive' } },
+    });
+    await tx.paymentMethod.create({
+      data: {
+        tenantId,
+        type,
+        name: taken ? `${name} (${type.toLowerCase()})` : name,
+        sortOrder: 90,
+      },
     });
   }
 

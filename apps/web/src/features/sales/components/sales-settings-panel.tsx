@@ -2,7 +2,7 @@
 
 import {
   isRate,
-  PAYMENT_METHOD_TYPES,
+  MANUAL_PAYMENT_METHOD_TYPES,
   type PaymentMethod,
   type PaymentMethodType,
   type TaxRate,
@@ -196,7 +196,12 @@ function PaymentMethodsCard({ canManage }: { canManage: boolean }) {
                     </Badge>
                   )}
                 </span>
-                {canManage && (
+                {canManage && m.type === 'LOYALTY_POINTS' && (
+                  <span className="text-xs text-muted-foreground">
+                    Follows the loyalty programme
+                  </span>
+                )}
+                {canManage && m.type !== 'LOYALTY_POINTS' && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -242,7 +247,7 @@ function PaymentMethodsCard({ canManage }: { canManage: boolean }) {
                 value={type}
                 onChange={(e) => setType(e.target.value as PaymentMethodType)}
               >
-                {PAYMENT_METHOD_TYPES.map((t) => (
+                {MANUAL_PAYMENT_METHOD_TYPES.map((t) => (
                   <option key={t} value={t}>
                     {METHOD_TYPE_LABEL[t]}
                   </option>

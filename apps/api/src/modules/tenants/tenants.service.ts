@@ -55,6 +55,16 @@ export class TenantsService {
     return tenant.currencyCode;
   }
 
+  /** The business's timezone (IANA), for "today" in modules without a branch (Phase 5). */
+  async timezone(tx: Prisma.TransactionClient): Promise<string> {
+    const tenant = await tx.tenant.findUnique({
+      where: { id: RequestContext.requireTenantId() },
+      select: { timezone: true },
+    });
+    if (!tenant) throw new NotFoundException('Business not found');
+    return tenant.timezone;
+  }
+
   /**
    * The active business and its settings inside the caller's transaction, for
    * other modules (checkout pricing, receipts). Creates missing settings the

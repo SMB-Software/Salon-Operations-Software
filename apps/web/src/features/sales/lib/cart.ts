@@ -15,6 +15,8 @@ import type { CheckoutItemInput } from '../api/use-sales';
  * invoice is issued when the sale is charged. Totals come from the same
  * pricing engine the API uses, and the API re-prices on checkout
  * (`expectedTotal` catches any difference, e.g. a price change meanwhile).
+ * A client's current membership discount comes from the API and is priced
+ * here the same way (services only).
  */
 export interface CartLine {
   key: string;
@@ -29,6 +31,18 @@ export interface CartLine {
   /** Gift voucher lines: who it is for, and when it expires. */
   recipientName?: string | null;
   expiresOn?: string | null;
+  /** Package and membership sales: what is sold. */
+  packageId?: string;
+  membershipPlanId?: string;
+  /** A service paid with a session of the client's package (priced 0). */
+  session?: CartSession | null;
+}
+
+export interface CartSession {
+  customerPackageItemId: string;
+  packageName: string;
+  /** The price to go back to when the session is not used after all. */
+  listPrice: string;
 }
 
 export interface Cart {
@@ -44,7 +58,11 @@ export type CartPricing =
   { ok: true; result: PricingResult } | { ok: false; message: string; result: null };
 
 /** Prices the cart; a rule broken (e.g. a discount above the price) comes back as a message. */
-export function priceCart(cart: Cart, settings: CheckoutSettings): CartPricing {
+export function priceCart(
+  cart: Cart,
+  settings: CheckoutSettings,
+  memberDiscountRate: string | null = null,
+): CartPricing {
   try {
     const result = priceInvoice({
       pricesIncludeTax: settings.pricesIncludeTax,
@@ -57,6 +75,7 @@ export function priceCart(cart: Cart, settings: CheckoutSettings): CartPricing {
         discount: validDiscount(l.discount),
       })),
       invoiceDiscount: validDiscount(cart.discount),
+      memberDiscountRate,
     });
     return { ok: true, result };
   } catch (error) {
@@ -87,6 +106,18 @@ export function toCheckoutItems(cart: Cart): CheckoutItemInput[] {
             : { serviceId: l.serviceId }),
           employeeId: l.employeeId,
           quantity: l.quantity,
+          ...(l.session
+            ? { customerPackageItemId: l.session.customerPackageItemId }
+            : discount
+              ? { discount }
+              : {}),
+        };
+      case 'PACKAGE':
+        return { type: 'PACKAGE', packageId: l.packageId, ...(discount ? { discount } : {}) };
+      case 'MEMBERSHIP':
+        return {
+          type: 'MEMBERSHIP',
+          membershipPlanId: l.membershipPlanId,
           ...(discount ? { discount } : {}),
         };
       case 'CUSTOM':
@@ -107,6 +138,32 @@ export function toCheckoutItems(cart: Cart): CheckoutItemInput[] {
         };
     }
   });
+}
+
+/** Lines that only a client can buy or use (packages, memberships, package sessions). */
+export const needsClient = (cart: Cart): boolean =>
+  cart.lines.some((l) => l.type === 'PACKAGE' || l.type === 'MEMBERSHIP' || l.session);
+
+/** Sessions of a package item already used by the cart. */
+export const sessionsInCart = (cart: Cart, customerPackageItemId: string): number =>
+  cart.lines
+    .filter((l) => l.session?.customerPackageItemId === customerPackageItemId)
+    .reduce((sum, l) => sum + l.quantity, 0);
+
+/** Pays a service line with a package session: priced 0, no discount. */
+export function withSession(line: CartLine, session: Omit<CartSession, 'listPrice'>): CartLine {
+  return {
+    ...line,
+    unitPrice: '0.00',
+    discount: null,
+    session: { ...session, listPrice: line.session?.listPrice ?? line.unitPrice },
+  };
+}
+
+/** Puts a line paid with a session back to its price. */
+export function payInstead(line: CartLine): CartLine {
+  if (!line.session) return line;
+  return { ...line, unitPrice: line.session.listPrice, session: null };
 }
 
 let counter = 0;

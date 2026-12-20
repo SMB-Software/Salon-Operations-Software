@@ -1,6 +1,14 @@
 'use client';
 
-import { compareMoney, isMoney, type PaymentMethod, subtractMoney, sumMoney } from '@salon/shared';
+import {
+  compareMoney,
+  isMoney,
+  maxPointsPayment,
+  type PaymentMethod,
+  pointsForAmount,
+  subtractMoney,
+  sumMoney,
+} from '@salon/shared';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { FormAlert } from '@/components/shared/form-alert';
@@ -19,6 +27,7 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { formatMoney } from '@/lib/format';
 import { useFormatContext } from '@/lib/session';
 import type { PaymentInput } from '../api/use-sales';
+import type { PointsContext } from './pos-benefits';
 
 interface Row {
   key: number;
@@ -34,12 +43,14 @@ const money = (value: string) => (isMoney(value) ? value : ZERO);
 
 /**
  * Takes one or more payments (split tender). Paying less than is due leaves
- * a balance on the invoice; cash shows the change to give back.
+ * a balance on the invoice; cash shows the change to give back. Loyalty
+ * points are offered only with the client's points (`points`).
  */
 export function PaymentDialog({
   title,
   due,
-  methods,
+  methods: allMethods,
+  points = null,
   pending,
   error,
   allowPartial = true,
@@ -50,6 +61,8 @@ export function PaymentDialog({
   /** Amount to collect (total incl. tips, minus anything already paid). */
   due: string;
   methods: readonly PaymentMethod[];
+  /** The client's points; without it the points method is not offered. */
+  points?: PointsContext | null;
   pending: boolean;
   error: string | null;
   allowPartial?: boolean;
@@ -58,6 +71,7 @@ export function PaymentDialog({
 }) {
   const ctx = useFormatContext();
   const fmt = (amount: string) => formatMoney(amount, ctx);
+  const methods = allMethods.filter((m) => m.type !== 'LOYALTY_POINTS' || points);
   const preferred = methods.find((m) => m.type === 'CASH') ?? methods[0];
   // Nothing to collect (a zero total): no payment rows, the sale just completes.
   const [rows, setRows] = useState<Row[]>(
@@ -77,6 +91,11 @@ export function PaymentDialog({
   const methodOf = (row: Row) => methods.find((m) => m.id === row.methodId);
 
   const paying = sumMoney(rows.map((r) => money(r.amount)));
+  const pointsOf = (row: Row) =>
+    points && isMoney(row.amount) ? pointsForAmount(row.amount, points.pointValue) : null;
+  const pointsUsed = rows
+    .filter((r) => methodOf(r)?.type === 'LOYALTY_POINTS')
+    .reduce((sum, r) => sum + (pointsOf(r) ?? 0), 0);
   const remaining = subtractMoney(due, paying);
   const over = compareMoney(paying, due) > 0;
   const rowProblems = rows.map((row) => {
@@ -85,6 +104,13 @@ export function PaymentDialog({
     if (!isMoney(row.amount) || compareMoney(row.amount, ZERO) <= 0) return 'Enter an amount';
     if (method.type === 'GIFT_VOUCHER' && row.voucherCode.replace(/[\s-]/g, '').length !== 12) {
       return 'Enter the 12-character voucher code';
+    }
+    if (method.type === 'LOYALTY_POINTS' && points) {
+      if (pointsOf(row) === null) return `Points pay in steps of ${fmt(points.pointValue)}`;
+      if (points.balance < points.minRedeemPoints) {
+        return `Points can be used from ${points.minRedeemPoints}; the client has ${points.balance}`;
+      }
+      if (pointsUsed > points.balance) return `The client has ${points.balance} points`;
     }
     if (method.type === 'CASH' && row.tendered) {
       if (!isMoney(row.tendered)) return 'Enter the cash handed over';
@@ -125,7 +151,8 @@ export function PaymentDialog({
           methodId: row.methodId,
           amount: row.amount,
           ...(method.type === 'CASH' && row.tendered ? { tenderedAmount: row.tendered } : {}),
-          ...(method.type !== 'CASH' && method.type !== 'GIFT_VOUCHER' && row.reference.trim()
+          ...(!['CASH', 'GIFT_VOUCHER', 'LOYALTY_POINTS'].includes(method.type) &&
+          row.reference.trim()
             ? { reference: row.reference.trim() }
             : {}),
           ...(method.type === 'GIFT_VOUCHER'
@@ -229,7 +256,35 @@ export function PaymentDialog({
                     />
                   </div>
                 )}
-                {method && !['CASH', 'GIFT_VOUCHER'].includes(method.type) && (
+                {method?.type === 'LOYALTY_POINTS' && points && (
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span className="text-muted-foreground">
+                      {pointsOf(row) !== null && `${pointsOf(row)} points · `}
+                      client has {points.balance}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="px-0"
+                      onClick={() => {
+                        const others = subtractMoney(paying, money(row.amount));
+                        const left = subtractMoney(due, others);
+                        const otherPoints = pointsUsed - (pointsOf(row) ?? 0);
+                        update(row.key, {
+                          amount: maxPointsPayment(
+                            points.balance - otherPoints,
+                            points.pointValue,
+                            compareMoney(left, ZERO) > 0 ? left : ZERO,
+                          ).amount,
+                        });
+                      }}
+                    >
+                      Use the most
+                    </Button>
+                  </div>
+                )}
+                {method && !['CASH', 'GIFT_VOUCHER', 'LOYALTY_POINTS'].includes(method.type) && (
                   <div className="space-y-1.5">
                     <Label htmlFor={`${id}-reference`}>Reference (optional)</Label>
                     <Input

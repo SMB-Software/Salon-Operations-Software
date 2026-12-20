@@ -20,6 +20,7 @@ import {
   type Invoice,
   type InvoiceItem,
   INVOICE_ITEM_TYPES,
+  MANUAL_PAYMENT_METHOD_TYPES,
   INVOICE_STATUSES,
   type InvoiceItemType,
   type InvoiceStatus,
@@ -29,7 +30,6 @@ import {
   isRate,
   type Payment,
   type PaymentMethod,
-  PAYMENT_METHOD_TYPES,
   type PaymentMethodType,
   type Receipt,
   type TaxRate,
@@ -147,8 +147,9 @@ export class CreatePaymentMethodDto {
   @MaxLength(50)
   name: string;
 
-  @ApiProperty({ enum: PAYMENT_METHOD_TYPES })
-  @IsIn(PAYMENT_METHOD_TYPES)
+  /** LOYALTY_POINTS is not listed: the loyalty programme manages its own method. */
+  @ApiProperty({ enum: MANUAL_PAYMENT_METHOD_TYPES })
+  @IsIn(MANUAL_PAYMENT_METHOD_TYPES)
   type: PaymentMethodType;
 
   @ApiPropertyOptional({ default: 0 })
@@ -242,6 +243,27 @@ export class CheckoutItemDto {
   @IsOptional()
   @IsUUID()
   appointmentLineId?: string;
+
+  /**
+   * SERVICE paid with a session of the client's package (the line is then
+   * priced 0 and cannot be discounted). The service comes from the package.
+   */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  customerPackageItemId?: string;
+
+  /** PACKAGE: the package sold (catalogue price). Needs a client. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  packageId?: string;
+
+  /** MEMBERSHIP: the plan sold (catalogue price). Needs a client. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  membershipPlanId?: string;
 
   /** Who performed the service (defaults to the appointment line's person). */
   @ApiPropertyOptional()
@@ -647,6 +669,13 @@ export class InvoiceResponseDto extends InvoiceSummaryResponseDto implements Inv
   voidedAt: string | null;
   voidedBy: { userId: string | null; name: string | null } | null;
   voidReason: string | null;
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    description: 'The membership whose discount applied.',
+  })
+  membership: Invoice['membership'];
+  loyaltyPointsEarned: number;
 }
 
 export class ReceiptResponseDto implements Receipt {

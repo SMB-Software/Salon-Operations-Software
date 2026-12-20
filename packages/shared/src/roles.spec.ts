@@ -128,3 +128,29 @@ describe('Phase 4 role grants', () => {
     expect(grants('receptionist')).not.toContain('commissions.view');
   });
 });
+
+describe('Phase 5 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+  const VIEW = ['packages.view', 'memberships.view', 'loyalty.view'];
+  const MANAGE = ['packages.manage', 'memberships.manage', 'loyalty.manage'];
+
+  it('shows what clients hold at the front desk and to managers and accountants', () => {
+    for (const role of ['business-admin', 'branch-manager', 'receptionist', 'accountant']) {
+      expect(grants(role), role).toEqual(expect.arrayContaining(VIEW));
+    }
+  });
+
+  it('leaves the catalogue, the programme and corrections to administrators', () => {
+    expect(grants('business-admin')).toEqual(expect.arrayContaining(MANAGE));
+    for (const role of ['branch-manager', 'receptionist', 'accountant', 'beautician']) {
+      for (const key of MANAGE) expect(grants(role), role).not.toContain(key);
+    }
+  });
+
+  it('shows beauticians no client benefits', () => {
+    for (const key of [...VIEW, ...MANAGE]) expect(grants('beautician')).not.toContain(key);
+  });
+});
