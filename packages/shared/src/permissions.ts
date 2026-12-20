@@ -54,6 +54,53 @@ export const PERMISSION_CATALOG = [
   { key: 'settings.view', scope: 'TENANT', description: 'View business settings' },
   { key: 'settings.manage', scope: 'TENANT', description: 'Change business settings' },
   { key: 'audit-logs.view', scope: 'TENANT', description: 'View the audit log' },
+
+  // Tenant scope — Phase 2 core salon operations.
+  { key: 'customers.view', scope: 'TENANT', description: 'View clients, their notes and history' },
+  {
+    key: 'customers.manage',
+    scope: 'TENANT',
+    description: 'Add and edit clients, notes and marketing consent',
+  },
+  { key: 'customers.merge', scope: 'TENANT', description: 'Merge duplicate client profiles' },
+  { key: 'employees.view', scope: 'TENANT', description: 'View staff profiles and rosters' },
+  {
+    key: 'employees.manage',
+    scope: 'TENANT',
+    description: 'Manage staff profiles, skills, rosters and leave',
+  },
+  { key: 'attendance.record', scope: 'TENANT', description: 'Clock staff in and out' },
+  {
+    key: 'services.view',
+    scope: 'TENANT',
+    description: 'View the service catalogue and resources',
+  },
+  {
+    key: 'services.manage',
+    scope: 'TENANT',
+    description: 'Manage services, prices, add-ons and resources',
+  },
+  {
+    key: 'appointments.view',
+    scope: 'TENANT',
+    description: 'View every appointment at accessible branches',
+  },
+  {
+    key: 'appointments.view-own',
+    scope: 'TENANT',
+    description: 'View appointments you perform (staff with a login)',
+  },
+  { key: 'appointments.create', scope: 'TENANT', description: 'Book appointments and walk-ins' },
+  {
+    key: 'appointments.update',
+    scope: 'TENANT',
+    description: 'Reschedule, edit, check in and complete appointments',
+  },
+  {
+    key: 'appointments.cancel',
+    scope: 'TENANT',
+    description: 'Cancel appointments and mark no-shows',
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

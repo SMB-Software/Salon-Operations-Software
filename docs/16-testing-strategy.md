@@ -47,6 +47,24 @@ CI runs the same steps against a PostgreSQL 17 service container (it enables the
 
 Test data rules: every test creates its own users and tenants with unique emails and slugs, so suites can run against a database that already holds earlier runs (audit rows can't be deleted). Suites never depend on seed data except the permission catalog. Mock data is never written to a non-test database.
 
+## Phase 2 verification record
+
+Run on the Phase 2 codebase (Windows 10, Node 22, Docker PostgreSQL 17 and Mailpit):
+
+| Check                                                              | Command                                                                                     | Result                                                                                                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full gate                                                          | `pnpm check`                                                                                | ✅ format, lint, typecheck; shared 31, API 106, web 38 tests                                                                                      |
+| API e2e with DB                                                    | `pnpm test:e2e` with the three `TEST_*` variables                                           | ✅ 110 passed: Phase 2 acceptance suite (26), tenant isolation incl. all 18 Phase 2 tables, route access rules for every endpoint, earlier suites |
+| No double booking under concurrency                                | part of the e2e suite                                                                       | ✅ 8 simultaneous bookings of one slot: exactly one 201, seven 409 `SLOT_TAKEN`, one blocking line in the database                                |
+| Schema drift                                                       | `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code` | ✅ none on `salon` and `salon_test` (exclusion constraints and expression indexes included)                                                       |
+| Web production build                                               | `pnpm --filter @salon/web build`                                                            | ✅ all routes prerendered (`/customers/[id]` partially)                                                                                           |
+| Playwright booking flow (tablet 1180×820, touch) + Phase 1 journey | `E2E_JOURNEY=1 pnpm --filter @salon/web test:e2e booking journey --project=desktop`         | ✅ 6 passed; the two-service, two-staff booking completes in under 30 s                                                                           |
+| Playwright smoke (desktop, mobile)                                 | `pnpm --filter @salon/web test:e2e smoke`                                                   | ✅ 4 passed                                                                                                                                       |
+
+What the suites prove for Phase 2: availability engine across DST changes and with several staff and resources (unit); roster rules (unit); bookings rejected outside opening hours, on closures, outside rosters and for unqualified staff unless overridden; overlapping lines for one person or one resource rejected by the exclusion constraints; stale reschedules rejected; status transitions enforced and recorded; beauticians see only their own appointments; another business sees nothing (404 and empty lists).
+
+Against a cold `next dev` server the first visit to a route can take longer than Playwright's 5-second expect timeout, and running the booking and journey specs in parallel slowed one `POST /tenants` to several seconds on the test machine. Warm runs pass; the booking spec allows a long first navigation (not part of the timed part).
+
 ## Phase 1 verification record
 
 Run on the Phase 1 codebase (Windows 10, Node 22, Docker PostgreSQL 17 and Mailpit):

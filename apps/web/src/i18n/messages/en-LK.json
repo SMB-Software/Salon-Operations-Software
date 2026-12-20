@@ -42,5 +42,30 @@
     "account": "Your account",
     "signOut": "Sign out",
     "signOutEverywhere": "Sign out on all devices"
+  },
+  "appointments": {
+    "status": {
+      "BOOKED": "Booked",
+      "CONFIRMED": "Confirmed",
+      "CHECKED_IN": "Checked in",
+      "IN_SERVICE": "In service",
+      "COMPLETED": "Completed",
+      "CANCELLED": "Cancelled",
+      "NO_SHOW": "No-show"
+    },
+    "action": {
+      "CONFIRMED": "Confirm",
+      "CHECKED_IN": "Check in",
+      "IN_SERVICE": "Start service",
+      "COMPLETED": "Complete",
+      "CANCELLED": "Cancel appointment",
+      "NO_SHOW": "Mark no-show"
+    },
+    "source": {
+      "FRONT_DESK": "Front desk",
+      "PHONE": "Phone",
+      "WALK_IN": "Walk-in",
+      "ONLINE": "Online"
+    }
   }
 }

@@ -3,7 +3,10 @@ import { Reflector } from '@nestjs/core';
 import { RequestContext, type RequestPrincipal } from '../../../common/context/request-context.js';
 import { Authenticated } from '../decorators/authenticated.decorator.js';
 import { Public } from '../decorators/public.decorator.js';
-import { RequirePermissions } from '../decorators/require-permissions.decorator.js';
+import {
+  RequireAnyPermission,
+  RequirePermissions,
+} from '../decorators/require-permissions.decorator.js';
 import { PermissionsGuard } from './permissions.guard.js';
 
 class Routes {
@@ -11,6 +14,7 @@ class Routes {
   @Authenticated() signedIn() {}
   @RequirePermissions('branches.view', 'branches.manage') manage() {}
   @RequirePermissions('platform.tenants.view') platform() {}
+  @RequireAnyPermission('appointments.view', 'appointments.view-own') calendar() {}
   forgotten() {}
 }
 
@@ -65,5 +69,12 @@ describe('PermissionsGuard', () => {
 
   it('denies routes that declare no access rule (fail closed)', () => {
     expect(() => check('forgotten', principal(['branches.view']))).toThrow(ForbiddenException);
+  });
+
+  it('accepts any one of the alternatives of @RequireAnyPermission', () => {
+    expect(check('calendar', principal(['appointments.view-own']))).toBe(true);
+    expect(check('calendar', principal(['appointments.view']))).toBe(true);
+    expect(() => check('calendar', principal(['customers.view']))).toThrow(ForbiddenException);
+    expect(() => check('calendar', principal([], null))).toThrow(/Choose a business/);
   });
 });

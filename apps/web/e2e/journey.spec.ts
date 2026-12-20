@@ -1,4 +1,5 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
+import { emailedLink, PASSWORD, visit } from './support';
 
 /**
  * Phase 1 journey in a real browser: sign up → create a business → add a
@@ -9,8 +10,6 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
  *   docker compose --profile mail up -d
  *   E2E_JOURNEY=1 pnpm --filter @salon/web test:e2e
  */
-const MAILPIT = process.env.MAILPIT_URL ?? 'http://localhost:8025';
-const PASSWORD = 'Correct-Horse-Battery-9';
 const run = Date.now().toString(36);
 const owner = `owner-${run}@e2e.test`;
 const receptionist = `reception-${run}@e2e.test`;
@@ -18,38 +17,6 @@ const businessName = `Journey Salon ${run}`;
 
 test.describe.configure({ mode: 'serial' });
 test.skip(process.env.E2E_JOURNEY !== '1', 'set E2E_JOURNEY=1 with the API and Mailpit running');
-
-/** The path of the newest emailed link to `to` (e.g. /accept-invite?token=…). */
-async function emailedLink(request: APIRequestContext, to: string, path: string): Promise<string> {
-  const pattern = new RegExp(`${path.replace('/', '\\/')}\\?token=[A-Za-z0-9_-]{43}`);
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const search = await request.get(`${MAILPIT}/api/v1/search`, {
-      params: { query: `to:"${to}"` },
-    });
-    const { messages } = (await search.json()) as { messages: { ID: string }[] };
-    for (const { ID } of messages ?? []) {
-      const message = (await (await request.get(`${MAILPIT}/api/v1/message/${ID}`)).json()) as {
-        Text: string;
-      };
-      const match = message.Text.match(pattern);
-      if (match) return match[0];
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error(`No ${path} email for ${to}`);
-}
-
-/**
- * Navigates and waits for React to hydrate. Typing or clicking into
- * server-rendered markup earlier is lost: forms reset to their defaults
- * when they hydrate. React renders <body>, so its props mark hydration.
- */
-async function visit(page: Page, url: string) {
-  await page.goto(url);
-  await page.waitForFunction(() =>
-    Object.keys(document.body).some((key) => key.startsWith('__reactProps')),
-  );
-}
 
 async function createBusiness(page: Page, name: string, branch?: { name: string; code: string }) {
   await expect(page).toHaveURL(/\/onboarding$/);

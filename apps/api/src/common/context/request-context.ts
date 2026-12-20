@@ -21,6 +21,16 @@ export interface RequestPrincipal {
   /** Snapshot for audit entries. */
   fullName: string;
   email: string;
+  /** Country and timezone of the active tenant (null for tenant-less sessions). */
+  tenantRegion?: TenantRegion | null;
+}
+
+/** Where the active business is: phone numbers and wall-clock times depend on it. */
+export interface TenantRegion {
+  /** ISO 3166-1 alpha-2, the default region for national phone numbers. */
+  countryCode: string;
+  /** IANA timezone; a branch timezone overrides it for that branch. */
+  timezone: string;
 }
 
 export interface RequestContextStore {
@@ -79,6 +89,19 @@ export const RequestContext = {
       throw new ForbiddenException('No active business selected for this request');
     }
     return tenantId;
+  },
+
+  /** Country and timezone of the active tenant. Throws 403 without a tenant. */
+  requireTenantRegion(): TenantRegion {
+    RequestContext.requireTenantId();
+    const region = storage.getStore()?.principal?.tenantRegion;
+    if (!region) throw new Error('Tenant region missing from the principal');
+    return region;
+  },
+
+  /** Whether the principal holds `permission` in the active tenant. */
+  hasPermission(permission: string): boolean {
+    return storage.getStore()?.principal?.permissions.has(permission) ?? false;
   },
 
   /** Whether the principal may act in `branchId` (branch-level access, ADR-007). */

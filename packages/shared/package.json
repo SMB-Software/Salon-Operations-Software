@@ -28,5 +28,8 @@
     "eslint": "^10.0.0",
     "typescript": "~6.0.3",
     "vitest": "^4.0.0"
+  },
+  "dependencies": {
+    "libphonenumber-js": "^1.13.19"
   }
 }

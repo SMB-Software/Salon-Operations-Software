@@ -175,3 +175,28 @@ export async function roleId(t: TestApp, session: Session | string, key: string)
   if (!role) throw new Error(`Role ${key} not found`);
   return role.id;
 }
+
+/** Invite someone with one role (all branches) and accept; returns their session. */
+export async function addMember(
+  t: TestApp,
+  admin: Session,
+  roleKey: string,
+  fullName: string,
+): Promise<Session> {
+  const email = uniqueEmail(roleKey);
+  await t.http
+    .post(`${API}/users/invitations`)
+    .set(bearer(admin))
+    .send({ email, fullName, roleIds: [await roleId(t, admin, roleKey)], allBranches: true })
+    .expect(201);
+  const res = await t.http
+    .post(`${API}/auth/accept-invite`)
+    .send({ token: tokenFor(t, email), password: PASSWORD })
+    .expect(200);
+  return {
+    userId: res.body.data.auth.me.user.id,
+    email,
+    accessToken: res.body.data.auth.accessToken,
+    cookie: '',
+  };
+}

@@ -23,8 +23,11 @@ export interface NavItem {
   key: string;
   href: string;
   icon: LucideIcon;
-  /** Hidden when the user lacks this permission (Phase 1+). UI convenience only. */
-  permission?: PermissionKey;
+  /**
+   * Hidden when the user lacks this permission (any of them, for a list).
+   * UI convenience only: the API enforces access.
+   */
+  permission?: PermissionKey | readonly PermissionKey[];
   /** Roadmap phase that delivers the module. Items of later phases render disabled. */
   phase: number;
 }
@@ -36,7 +39,7 @@ export interface NavGroup {
 }
 
 /** The phase whose modules are currently live. Bump as phases ship. */
-export const CURRENT_PHASE = 1;
+export const CURRENT_PHASE = 2;
 
 export const navigation: NavGroup[] = [
   {
@@ -55,9 +58,18 @@ export const navigation: NavGroup[] = [
         key: 'appointments',
         href: '/appointments',
         icon: CalendarDays,
+        // Beauticians hold appointments.view-own only: they see their own day.
+        permission: ['appointments.view', 'appointments.view-own'],
         phase: 2,
       },
-      { title: 'Clients', key: 'customers', href: '/customers', icon: UserRound, phase: 2 },
+      {
+        title: 'Clients',
+        key: 'customers',
+        href: '/customers',
+        icon: UserRound,
+        permission: 'customers.view',
+        phase: 2,
+      },
       { title: 'Point of sale', key: 'pos', href: '/pos', icon: CreditCard, phase: 3 },
     ],
   },
@@ -65,8 +77,22 @@ export const navigation: NavGroup[] = [
     title: 'Business',
     key: 'business',
     items: [
-      { title: 'Services', key: 'services', href: '/services', icon: Scissors, phase: 2 },
-      { title: 'Staff', key: 'employees', href: '/employees', icon: Users, phase: 2 },
+      {
+        title: 'Services',
+        key: 'services',
+        href: '/services',
+        icon: Scissors,
+        permission: 'services.view',
+        phase: 2,
+      },
+      {
+        title: 'Staff',
+        key: 'employees',
+        href: '/employees',
+        icon: Users,
+        permission: 'employees.view',
+        phase: 2,
+      },
       { title: 'Commissions', key: 'commissions', href: '/commissions', icon: Percent, phase: 4 },
       { title: 'Packages', key: 'packages', href: '/packages', icon: Gift, phase: 5 },
       { title: 'Inventory', key: 'inventory', href: '/inventory', icon: Boxes, phase: 6 },
@@ -114,9 +140,13 @@ export function visibleNavigation(permissions: ReadonlySet<string> | null): NavG
   return navigation
     .map((group) => ({
       ...group,
-      items: group.items.filter(
-        (item) => !item.permission || (permissions !== null && permissions.has(item.permission)),
-      ),
+      items: group.items.filter((item) => {
+        if (!item.permission) return true;
+        if (permissions === null) return false;
+        const anyOf: readonly string[] =
+          typeof item.permission === 'string' ? [item.permission] : item.permission;
+        return anyOf.some((p) => permissions.has(p));
+      }),
     }))
     .filter((group) => group.items.length > 0);
 }

@@ -113,9 +113,57 @@ erDiagram
 | user_role → role                       | RESTRICT  | A role in use can't be deleted; reassign first             |
 | user_role.assigned_by → user           | SET NULL  | Audit log keeps the full history                           |
 
-## Target domain model (Phases 2–6, planned)
+## Phase 2: implemented schema
 
-A planning diagram, not yet implemented. Every entity carries `tenant_id`; most carry `branch_id`.
+Every table also has `tenant_id` and references its parents with composite `(tenant_id, id)` keys, so no row can point into another business.
+
+```mermaid
+erDiagram
+    branches ||--o{ branch_business_hours : "opens"
+    branches ||--o{ branch_closures : "closed on"
+    branches ||--o{ resources : has
+    branches ||--o{ employees : "home branch"
+    users |o--o| employees : "login (optional)"
+    employees ||--o{ employee_services : "skilled in"
+    services ||--o{ employee_services : ""
+    employees ||--o{ employee_shifts : works
+    branches ||--o{ employee_shifts : at
+    employees ||--o{ employee_leaves : takes
+    employees ||--o{ employee_attendance : clocks
+    service_categories |o--o{ services : groups
+    services ||--o{ service_branch_prices : "priced at"
+    branches ||--o{ service_branch_prices : ""
+    services ||--o{ service_addons : suggests
+    services ||--o{ service_resources : needs
+    resources ||--o{ service_resources : ""
+    customers ||--o{ customer_notes : has
+    customers |o--o{ customers : "merged into"
+    branches ||--o{ appointments : at
+    customers |o--o{ appointments : books
+    appointments ||--|{ appointment_services : contains
+    services ||--o{ appointment_services : "booked as"
+    employees ||--o{ appointment_services : performs
+    resources |o--o{ appointment_services : uses
+    appointments ||--o{ appointment_status_history : tracks
+```
+
+### Referential actions (Phase 2)
+
+| Relationship                                                           | On delete | Reason                                                                 |
+| ---------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------- |
+| hours, closures, branch prices, shifts → branch                        | CASCADE   | Configuration of the branch                                            |
+| resources, employees, appointments, attendance → branch                | RESTRICT  | History refers to them; branches are soft-deleted                      |
+| notes → customer; lines, status history → appointment                  | CASCADE   | Part of the parent                                                     |
+| appointments → customer; customer → merged-into customer               | RESTRICT  | Clients are soft-deleted; history must keep pointing somewhere         |
+| skills, shifts, leave, attendance → employee                           | CASCADE   | Part of the person (employees are soft-deleted in practice)            |
+| appointment lines → service, employee, resource                        | RESTRICT  | Past bookings keep what was booked                                     |
+| branch prices, add-ons, service resources, skills → service / resource | CASCADE   | Join rows                                                              |
+| services → category                                                    | RESTRICT  | Deleting a category un-categorises its services first (in the service) |
+| employee → user (login)                                                | SET NULL  | A deleted login leaves the staff profile                               |
+
+## Target domain model (Phases 3–6, planned)
+
+A planning diagram for the parts not yet implemented (the Phase 2 part above is built). Every entity carries `tenant_id`; most carry `branch_id`.
 
 ```mermaid
 erDiagram

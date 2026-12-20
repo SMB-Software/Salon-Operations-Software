@@ -11,6 +11,7 @@ import { ThrottlerException } from '@nestjs/throttler';
 import type { ApiErrorCode, ApiErrorResponse } from '@salon/shared';
 import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
+import { isExclusionViolation } from '../errors/database-errors.js';
 import { RequestContext } from '../context/request-context.js';
 import { ReasonedException } from '../errors/reasoned.exception.js';
 import { ValidationFailedException } from '../validation/validation.js';
@@ -152,6 +153,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       case 'P2025':
         return { status: 404, code: 'NOT_FOUND', message: 'Record not found' };
       default:
+        // Services translate the exclusion constraints they rely on (double
+        // booking) into specific reasons; this is the safety net.
+        if (isExclusionViolation(error)) {
+          return {
+            status: 409,
+            code: 'CONFLICT',
+            message: 'This time overlaps another booking',
+          };
+        }
         return { status: 500, code: 'INTERNAL_ERROR', message: 'Internal server error' };
     }
   }

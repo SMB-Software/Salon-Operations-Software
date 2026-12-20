@@ -50,3 +50,19 @@ export function useFormatContext(): FormatContext {
     timeZone: tenant?.timezone ?? 'Asia/Colombo',
   };
 }
+
+/**
+ * The branch single-branch screens (calendar, rosters) work in: the header
+ * selection, else the first branch the user can access.
+ */
+export function useWorkingBranch(): { id: string; name: string; timezone: string } | null {
+  const me = useSessionStore((s) => s.me);
+  const branchId = useSessionStore((s) => s.branchId);
+  const branch = me?.branches.find((b) => b.id === branchId) ?? me?.branches[0];
+  if (!me || !branch) return null;
+  return {
+    id: branch.id,
+    name: branch.name,
+    timezone: branch.timezone ?? me.activeTenant?.timezone ?? 'Asia/Colombo',
+  };
+}

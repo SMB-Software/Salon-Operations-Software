@@ -8,7 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { PLATFORM_ROLE_PERMISSIONS } from '@salon/shared';
 import type { Request } from 'express';
-import { RequestContext } from '../../../common/context/request-context.js';
+import { RequestContext, type TenantRegion } from '../../../common/context/request-context.js';
 import { ReasonedException } from '../../../common/errors/reasoned.exception.js';
 import { PrincipalAccessService } from '../../access-control/principal-access.service.js';
 import { AccessTokenService } from '../access-token.service.js';
@@ -53,6 +53,7 @@ export class JwtAuthGuard implements CanActivate {
 
     let tenantPermissions: ReadonlySet<string> = new Set();
     let branchAccess: 'ALL' | readonly string[] = [];
+    let tenantRegion: TenantRegion | null = null;
     if (claims.tenantId) {
       const access = await this.access.load(claims.tenantId, claims.userId);
       if (!access) {
@@ -66,6 +67,7 @@ export class JwtAuthGuard implements CanActivate {
       }
       tenantPermissions = access.permissions;
       branchAccess = access.branchAccess;
+      tenantRegion = access.region;
     }
 
     const platformPermissions = session.platformRole
@@ -80,6 +82,7 @@ export class JwtAuthGuard implements CanActivate {
       permissions: new Set([...tenantPermissions, ...platformPermissions]),
       fullName: session.fullName,
       email: session.email,
+      tenantRegion,
     });
     return true;
   }

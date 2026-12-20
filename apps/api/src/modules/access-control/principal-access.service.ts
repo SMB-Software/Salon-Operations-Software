@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OWNER_ROLE_KEY } from '@salon/shared';
 import { TtlCache } from '../../common/cache/ttl-cache.js';
+import type { TenantRegion } from '../../common/context/request-context.js';
 import { AppConfigService } from '../../config/app-config.service.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { TENANT_PERMISSION_KEYS, isTenantPermission } from './tenant-permissions.js';
@@ -10,6 +11,7 @@ export interface TenantAccess {
   permissions: ReadonlySet<string>;
   branchAccess: 'ALL' | readonly string[];
   roleNames: string[];
+  region: TenantRegion;
 }
 
 /**
@@ -56,7 +58,9 @@ export class PrincipalAccessService {
         select: {
           status: true,
           allBranches: true,
-          tenant: { select: { status: true, deletedAt: true } },
+          tenant: {
+            select: { status: true, deletedAt: true, countryCode: true, timezone: true },
+          },
           roles: {
             select: {
               role: {
@@ -94,7 +98,15 @@ export class PrincipalAccessService {
         ? ('ALL' as const)
         : membership.branches.filter((b) => !b.branch.deletedAt).map((b) => b.branchId);
 
-      return { permissions, branchAccess, roleNames: roles.map((r) => r.name) };
+      return {
+        permissions,
+        branchAccess,
+        roleNames: roles.map((r) => r.name),
+        region: {
+          countryCode: membership.tenant.countryCode,
+          timezone: membership.tenant.timezone,
+        },
+      };
     });
   }
 }

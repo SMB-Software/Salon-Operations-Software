@@ -25,6 +25,7 @@
     "db:migrate": "pnpm --filter @salon/api db:migrate",
     "db:deploy": "pnpm --filter @salon/api db:deploy",
     "db:seed": "pnpm --filter @salon/api db:seed",
+    "db:seed:demo": "pnpm --filter @salon/api db:seed:demo",
     "db:studio": "pnpm --filter @salon/api db:studio",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down"

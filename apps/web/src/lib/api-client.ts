@@ -156,6 +156,9 @@ export const api = {
     (await request<T>(path, { ...options, method: 'POST', body })).data,
   patch: async <T>(path: string, body?: unknown, options?: ApiRequestOptions) =>
     (await request<T>(path, { ...options, method: 'PATCH', body })).data,
+  /** Replaces a whole collection (opening hours, a weekly schedule). */
+  put: async <T>(path: string, body?: unknown, options?: ApiRequestOptions) =>
+    (await request<T>(path, { ...options, method: 'PUT', body })).data,
   delete: async (path: string, options?: ApiRequestOptions) => {
     await request<void>(path, { ...options, method: 'DELETE' });
   },

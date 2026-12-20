@@ -31,6 +31,23 @@ export interface SystemRoleDefinition {
   readonly allBranchesByDefault: boolean;
 }
 
+/**
+ * Phase 2 front-desk work: clients, bookings, check-in and the staff clock.
+ * Shared by the roles that run the day at a branch.
+ */
+const FRONT_DESK = [
+  'customers.view',
+  'customers.manage',
+  'employees.view',
+  'attendance.record',
+  'services.view',
+  'appointments.view',
+  'appointments.view-own',
+  'appointments.create',
+  'appointments.update',
+  'appointments.cancel',
+] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -53,6 +70,10 @@ export const SYSTEM_TENANT_ROLES = [
       'settings.view',
       'settings.manage',
       'audit-logs.view',
+      ...FRONT_DESK,
+      'customers.merge',
+      'employees.manage',
+      'services.manage',
     ],
     allBranchesByDefault: true,
   },
@@ -60,35 +81,53 @@ export const SYSTEM_TENANT_ROLES = [
     key: 'branch-manager',
     name: 'Branch Manager',
     description: 'Manages the staff and operations of assigned branches.',
-    permissions: ['dashboard.view', 'branches.view', 'users.view', 'roles.view', 'settings.view'],
+    permissions: [
+      'dashboard.view',
+      'branches.view',
+      'users.view',
+      'roles.view',
+      'settings.view',
+      ...FRONT_DESK,
+      'customers.merge',
+      'employees.manage',
+    ],
     allBranchesByDefault: false,
   },
   {
     key: 'receptionist',
     name: 'Receptionist',
     description: 'Front desk: bookings, check-in and billing at assigned branches.',
-    permissions: ['dashboard.view', 'branches.view'],
+    permissions: ['dashboard.view', 'branches.view', ...FRONT_DESK],
     allBranchesByDefault: false,
   },
   {
     key: 'beautician',
     name: 'Beautician / Stylist',
     description: 'Sees own schedule and own performance.',
-    permissions: ['dashboard.view'],
+    permissions: ['dashboard.view', 'services.view', 'appointments.view-own'],
     allBranchesByDefault: false,
   },
   {
     key: 'accountant',
     name: 'Accountant',
     description: 'Financial records and reports.',
-    permissions: ['dashboard.view', 'branches.view', 'settings.view', 'audit-logs.view'],
+    permissions: [
+      'dashboard.view',
+      'branches.view',
+      'settings.view',
+      'audit-logs.view',
+      'customers.view',
+      'employees.view',
+      'services.view',
+      'appointments.view',
+    ],
     allBranchesByDefault: true,
   },
   {
     key: 'inventory-manager',
     name: 'Inventory Manager',
     description: 'Products, stock and suppliers.',
-    permissions: ['dashboard.view', 'branches.view'],
+    permissions: ['dashboard.view', 'branches.view', 'services.view'],
     allBranchesByDefault: false,
   },
 ] as const satisfies readonly SystemRoleDefinition[];

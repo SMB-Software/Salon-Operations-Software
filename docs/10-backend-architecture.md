@@ -34,26 +34,26 @@ apps/api/
 
 ## Planned modules and boundaries
 
-| Module                               | Phase | Owns tables                                                 | May depend on                                                           |
-| ------------------------------------ | ----- | ----------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `auth`                               | 1     | auth_sessions, verification_tokens                          | users, tenants, access-control, audit                                   |
-| `tenants`                            | 1     | tenants, business_settings                                  | access-control (seed roles), branches, audit                            |
-| `branches`                           | 1     | branches, branch_settings                                   | audit                                                                   |
-| `users`                              | 1     | users, tenant_memberships, membership_branches              | access-control, audit, notifications (invite mail)                      |
-| `access-control`                     | 1     | roles, permissions, role_permissions, user_roles            | audit                                                                   |
-| `audit`                              | 1     | audit_logs                                                  | none (leaf)                                                             |
-| `platform`                           | 1     | none (uses tenants/users services)                          | tenants, users                                                          |
-| `customers`                          | 2     | customers, consents, notes                                  | audit                                                                   |
-| `employees`                          | 2     | employees, shifts, leave, attendance, skills                | branches, services, users                                               |
-| `services`                           | 2     | service catalogue, add-ons, resources                       | branches                                                                |
-| `appointments`                       | 2     | appointments, lines, status history                         | customers, employees, services                                          |
-| `sales` (POS, invoices, payments)    | 3     | invoices, items, payments, sequences, vouchers, cash drawer | customers, services, appointments, packages, inventory (stock-out port) |
-| `commissions`, `payroll`             | 4     | rules, commissions, payroll tables                          | employees, sales (read)                                                 |
-| `packages`, `memberships`, `loyalty` | 5     | package/membership/loyalty tables                           | customers, services, sales                                              |
-| `inventory`, `suppliers`             | 6     | products, stock, suppliers, POs                             | branches                                                                |
-| `expenses`                           | 7     | expenses, categories                                        | branches                                                                |
-| `reports`, `dashboard`               | 3, 7  | read models only                                            | read-only queries across modules                                        |
-| `notifications`, `marketing`         | 8     | templates, deliveries, campaigns                            | customers, events from other modules                                    |
+| Module                               | Phase | Owns tables                                                                                       | May depend on                                                           |
+| ------------------------------------ | ----- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `auth`                               | 1     | auth_sessions, verification_tokens                                                                | users, tenants, access-control, audit                                   |
+| `tenants`                            | 1     | tenants, business_settings                                                                        | access-control (seed roles), branches, audit                            |
+| `branches`                           | 1, 2  | branches, branch_settings, branch_business_hours, branch_closures                                 | audit                                                                   |
+| `users`                              | 1     | users, tenant_memberships, membership_branches                                                    | access-control, audit, notifications (invite mail)                      |
+| `access-control`                     | 1     | roles, permissions, role_permissions, user_roles                                                  | audit                                                                   |
+| `audit`                              | 1     | audit_logs                                                                                        | none (leaf)                                                             |
+| `platform`                           | 1     | none (uses tenants/users services)                                                                | tenants, users                                                          |
+| `customers`                          | 2     | customers, customer_notes                                                                         | audit (merge participants register with it)                             |
+| `employees`                          | 2     | employees, employee_services, employee_shifts, employee_leaves, employee_attendance               | branches, services, users, audit (removal guards register with it)      |
+| `services`                           | 2     | service_categories, services, service_branch_prices, service_addons, service_resources, resources | branches, audit                                                         |
+| `appointments`                       | 2     | appointments, appointment_services, appointment_status_history                                    | branches, customers, employees, services, audit                         |
+| `sales` (POS, invoices, payments)    | 3     | invoices, items, payments, sequences, vouchers, cash drawer                                       | customers, services, appointments, packages, inventory (stock-out port) |
+| `commissions`, `payroll`             | 4     | rules, commissions, payroll tables                                                                | employees, sales (read)                                                 |
+| `packages`, `memberships`, `loyalty` | 5     | package/membership/loyalty tables                                                                 | customers, services, sales                                              |
+| `inventory`, `suppliers`             | 6     | products, stock, suppliers, POs                                                                   | branches                                                                |
+| `expenses`                           | 7     | expenses, categories                                                                              | branches                                                                |
+| `reports`, `dashboard`               | 3, 7  | read models only                                                                                  | read-only queries across modules                                        |
+| `notifications`, `marketing`         | 8     | templates, deliveries, campaigns                                                                  | customers, events from other modules                                    |
 
 The brief's list is grouped slightly differently here. `roles` and `permissions` become one `access-control` module because they change together. `pos`, `invoices` and `payments` become one `sales` module because one checkout transaction spans all three, and splitting them would force distributed transactions inside a monolith.
 
@@ -64,6 +64,7 @@ The brief's list is grouped slightly differently here. `roles` and `permissions`
 3. Dependencies point one way (see the table). Cycles are design errors: fix them with domain events, not `forwardRef`.
 4. Side effects that shouldn't block the transaction, such as notifications and analytics, go through domain events (`@nestjs/event-emitter` in-process, Phase 2+). They move to a transactional outbox with `@nestjs/bullmq` when delivery must survive crashes (Phase 8).
 5. `common/` holds framework plumbing only, never business logic.
+6. When a lower module must ask a higher one ("can this customer be merged?", "can this employee be removed?"), the lower module defines a small interface and the higher one registers an implementation at start-up (`CustomersService.registerMergeParticipant`, `EmployeesService.registerRemovalGuard`, both implemented by `appointments`). The dependency arrow stays one way.
 
 ## Request pipeline
 

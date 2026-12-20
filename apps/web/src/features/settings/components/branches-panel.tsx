@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/table';
 import { applyServerErrors, errorMessage } from '@/lib/form-errors';
 import { usePermission } from '@/stores/session-store';
+import { BranchHoursDialog } from './branch-hours-dialog';
 import {
   useBranches,
   useCreateBranch,
@@ -167,6 +168,8 @@ function BranchActions({ branch, onEdit }: { branch: Branch; onEdit: () => void 
   const setStatus = useSetBranchStatus();
   const remove = useDeleteBranch();
   const [confirm, setConfirm] = useState<'deactivate' | 'delete' | null>(null);
+  const [hours, setHours] = useState(false);
+  const canSetHours = usePermission('settings.manage');
   const active = branch.status === 'ACTIVE';
 
   const run = (action: 'deactivate' | 'activate' | 'delete') => {
@@ -193,6 +196,9 @@ function BranchActions({ branch, onEdit }: { branch: Branch; onEdit: () => void 
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
+          {canSetHours && (
+            <DropdownMenuItem onSelect={() => setHours(true)}>Opening hours</DropdownMenuItem>
+          )}
           {active ? (
             <DropdownMenuItem onSelect={() => setConfirm('deactivate')}>
               Close branch
@@ -207,6 +213,7 @@ function BranchActions({ branch, onEdit }: { branch: Branch; onEdit: () => void 
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {hours && <BranchHoursDialog branch={branch} onClose={() => setHours(false)} />}
       <ConfirmDialog
         open={confirm === 'deactivate'}
         onOpenChange={(open) => !open && setConfirm(null)}

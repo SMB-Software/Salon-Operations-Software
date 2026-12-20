@@ -9,11 +9,17 @@ export interface FormatContext {
 }
 
 /** Money arrives from the API as a decimal string; format without float maths on input. */
-export function formatMoney(amount: string | number, ctx: FormatContext): string {
+export function formatMoney(
+  amount: string | number,
+  ctx: FormatContext,
+  options: { wholeUnits?: boolean } = {},
+): string {
   return new Intl.NumberFormat(ctx.locale, {
     style: 'currency',
     currency: ctx.currency,
     currencyDisplay: 'narrowSymbol',
+    // Headline figures (KPI tiles) drop the cents.
+    ...(options.wholeUnits ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}),
   }).format(typeof amount === 'string' ? Number(amount) : amount);
 }
 

@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS for beauty salons, spas, bridal and nail studios: appointments, clients, staff, POS, commissions, packages, inventory and reporting. Each business (tenant) gets isolated data, its own branches, roles and settings. The first market is Sri Lanka (LKR, Asia/Colombo, English/Sinhala/Tamil), all configurable per tenant.
 
-> **Status: Phase 1 (core platform) complete.** Sign-up and sign-in, business onboarding, branches, team invitations with branch-limited access, roles and permissions, business settings, an append-only audit log and platform tenant administration, all isolated per tenant by row-level security. Salon operations (clients, staff, services, calendar) start in Phase 2. See the [roadmap](docs/15-development-roadmap.md).
+> **Status: Phase 2 (core salon operations) complete.** On top of the Phase 1 platform (sign-in, onboarding, branches, team and roles, audit log, tenant isolation by row-level security): clients with notes, consent and merge; staff with working hours, leave, rosters and attendance; the service catalogue with branch prices and rooms/equipment; and the front-desk calendar with quick booking, walk-ins, drag-to-reschedule and a database-enforced guarantee against double booking. Sales and checkout come in Phase 3. See the [roadmap](docs/15-development-roadmap.md).
 
 ## Stack
 
@@ -56,7 +56,10 @@ The defaults work with the Docker database as-is.
 pnpm docker:up          # PostgreSQL 17 on :5432; first start creates the salon_app role and salon_test DB
 pnpm db:deploy          # apply migrations (tables, RLS policies, grants)
 pnpm db:seed            # permission catalog
+pnpm db:seed:demo       # optional: a demo business to click around in (--reset to recreate it)
 ```
+
+The demo seed creates **Lotus Hair & Beauty**: two branches, a catalogue, six staff with rosters, 40 clients and about 750 appointments from three weeks ago to ten days ahead, all relative to today. Sign in as `owner@`, `manager.kandy@`, `reception@`, `kumari@` or `accounts@lotus.demo.test` with the password `Lotus-Demo-2026` (or set `DEMO_PASSWORD` before seeding). It only touches the `demo-lotus` business and refuses to run when `NODE_ENV=production`.
 
 The API connects as **`salon_app`**, a role that can't bypass row-level security. Sign-in, onboarding and platform administration, which must look across tenants, use **`salon_system`** (`DATABASE_SYSTEM_URL`). Migrations run as `postgres`. See [docs/05-multi-tenancy-design.md](docs/05-multi-tenancy-design.md).
 
@@ -108,7 +111,7 @@ pnpm --filter @salon/api platform:grant you@example.com SUPER_ADMIN
 | `pnpm db:generate` · `db:validate` · `db:migrate` · `db:deploy` · `db:seed` · `db:studio` | Prisma                                                                                                                                                                 |
 | `pnpm docker:up` / `docker:down`                                                          | Local PostgreSQL (add `--profile mail` to `docker compose` for Mailpit)                                                                                                |
 
-Browser tests: `pnpm --filter @salon/web exec playwright install chromium` once, then `pnpm --filter @salon/web test:e2e`. The Phase 1 journey also needs the API (with `MAIL_TRANSPORT=smtp`) and Mailpit running; enable it with `E2E_JOURNEY=1`.
+Browser tests: `pnpm --filter @salon/web exec playwright install chromium` once, then `pnpm --filter @salon/web test:e2e`. The Phase 1 journey and the Phase 2 booking flow also need the API (with `MAIL_TRANSPORT=smtp`, `SMTP_HOST=localhost`, `SMTP_PORT=1025`) and Mailpit running; enable them with `E2E_JOURNEY=1`.
 
 ## Documentation
 

@@ -26,9 +26,25 @@ describe('navigation', () => {
     expect(titles(['platform.tenants.view'])).toContain('Platform');
   });
 
-  it('marks Phase 0 and 1 modules as available', () => {
+  it('marks Phase 0–2 modules as available', () => {
     const available = navigation.flatMap((g) => g.items).filter(isAvailable);
-    expect(available.map((i) => i.href)).toEqual(['/dashboard', '/settings', '/platform/tenants']);
+    expect(available.map((i) => i.href)).toEqual([
+      '/dashboard',
+      '/appointments',
+      '/customers',
+      '/services',
+      '/employees',
+      '/settings',
+      '/platform/tenants',
+    ]);
+  });
+
+  it('shows Appointments with either appointment permission', () => {
+    const hrefs = (perms: string[]) =>
+      visibleNavigation(new Set(perms)).flatMap((g) => g.items.map((i) => i.href));
+    expect(hrefs(['appointments.view-own'])).toContain('/appointments');
+    expect(hrefs(['appointments.view'])).toContain('/appointments');
+    expect(hrefs(['appointments.view-own'])).not.toContain('/customers');
   });
 
   it('has a message for every item and group', async () => {

@@ -61,28 +61,43 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 - **Branch access** = all branches, or the `membership_branches` list ([05-multi-tenancy-design.md](05-multi-tenancy-design.md#branch-level-access)).
 - **Platform roles**: `users.platform_role` (`SUPER_ADMIN`, `PLATFORM_ADMIN`) map to platform permissions in code. They grant access to platform endpoints (`/platform/...`), **not** to tenant data.
 
-### Default role → permission matrix (Phase 1 catalog)
+### Default role → permission matrix (Phase 1 and 2 catalog)
 
-| Permission      | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
-| --------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
-| dashboard.view  |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
-| branches.view   |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |     ✓     |
-| branches.manage |   ✓   |   ✓   |            |           |            |            |           |
-| users.view      |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| users.manage    |   ✓   |   ✓   |            |           |            |            |           |
-| roles.view      |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| roles.manage    |   ✓   |       |            |           |            |            |           |
-| settings.view   |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
-| settings.manage |   ✓   |   ✓   |            |           |            |            |           |
-| audit-logs.view |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| Permission            | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
+| --------------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
+| dashboard.view        |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| branches.view         |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |     ✓     |
+| branches.manage       |   ✓   |   ✓   |            |           |            |            |           |
+| users.view            |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| users.manage          |   ✓   |   ✓   |            |           |            |            |           |
+| roles.view            |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| roles.manage          |   ✓   |       |            |           |            |            |           |
+| settings.view         |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| settings.manage       |   ✓   |   ✓   |            |           |            |            |           |
+| audit-logs.view       |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| **Phase 2**           |       |       |            |           |            |            |           |
+| customers.view        |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| customers.manage      |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| customers.merge       |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| employees.view        |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| employees.manage      |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| attendance.record     |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| services.view         |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| services.manage       |   ✓   |   ✓   |            |           |            |            |           |
+| appointments.view     |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| appointments.view-own |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |            |           |
+| appointments.create   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| appointments.update   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| appointments.cancel   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
 
-Each later phase adds its module's keys and extends this matrix. Examples: `appointments.view|create|update|cancel`, `customers.view|manage`, `invoices.create|void`, `payments.process|refund`, `commissions.view-own|view|manage`, `inventory.manage`, `reports.financial.view`.
+Each later phase adds its module's keys and extends this matrix. Examples still to come: `invoices.create|void`, `payments.process|refund`, `commissions.view-own|view|manage`, `inventory.manage`, `reports.financial.view`.
 
 ### Enforcement in the API
 
 1. **`JwtAuthGuard`** (global): rejects every route without a valid access token unless it is marked `@Public()`. Verifies `sid` is not revoked and the membership is still `ACTIVE`, then fills `RequestContext.principal`.
-2. **`PermissionsGuard`** (global): reads `@RequirePermissions(...)` metadata. All listed keys are required. Missing permissions → 403 `FORBIDDEN`.
+2. **`PermissionsGuard`** (global): reads `@RequirePermissions(...)` metadata (all listed keys are required) or `@RequireAnyPermission(...)` (at least one). Missing permissions → 403 `FORBIDDEN`.
 3. **Services** check resource-level rules the guard can't know about: branch access for the specific record, "own records only" for beauticians, and business invariants such as the last owner.
+   Example: `appointments.view-own` (beauticians) shows only appointments with a line the caller works on (their linked employee profile); routes open to either key use `@RequireAnyPermission('appointments.view', 'appointments.view-own')`, and the service narrows the rows.
 4. **RLS** guarantees tenant isolation underneath all of it.
 
 The decorators `@Public()` and `@RequirePermissions()` already exist in Phase 0 ([modules/auth/decorators](../apps/api/src/modules/auth/decorators)), so endpoints are annotated from day one. Permission keys are type-checked against the catalog.

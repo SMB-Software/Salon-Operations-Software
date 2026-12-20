@@ -32,3 +32,31 @@ describe('role definitions', () => {
     expect(owner?.permissions).toBe('ALL');
   });
 });
+
+describe('Phase 2 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+
+  it('lists each permission once per role', () => {
+    for (const role of SYSTEM_TENANT_ROLES) {
+      if (role.permissions === 'ALL') continue;
+      expect(new Set(role.permissions).size, role.key).toBe(role.permissions.length);
+    }
+  });
+
+  it('lets the front desk book, but not change the catalogue', () => {
+    expect(grants('receptionist')).toEqual(
+      expect.arrayContaining(['customers.manage', 'appointments.create', 'appointments.cancel']),
+    );
+    expect(grants('receptionist')).not.toContain('services.manage');
+    expect(grants('receptionist')).not.toContain('customers.merge');
+  });
+
+  it('shows beauticians only their own appointments', () => {
+    expect(grants('beautician')).toContain('appointments.view-own');
+    expect(grants('beautician')).not.toContain('appointments.view');
+    expect(grants('beautician')).not.toContain('customers.view');
+  });
+});

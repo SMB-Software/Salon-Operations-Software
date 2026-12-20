@@ -9,14 +9,18 @@ import { Reflector } from '@nestjs/core';
 import { RequestContext } from '../../../common/context/request-context.js';
 import { AUTHENTICATED_ONLY_KEY } from '../decorators/authenticated.decorator.js';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
-import { REQUIRED_PERMISSIONS_KEY } from '../decorators/require-permissions.decorator.js';
+import {
+  ANY_PERMISSION_KEY,
+  REQUIRED_PERMISSIONS_KEY,
+} from '../decorators/require-permissions.decorator.js';
 
 /**
  * Global authorization, after JwtAuthGuard. A route must declare its access:
  *  - `@Public()`               anyone;
  *  - `@Authenticated()`        any signed-in user;
  *  - `@RequirePermissions(…)`  all listed permissions in the active tenant
- *                              (or the platform role for `platform.*`).
+ *                              (or the platform role for `platform.*`);
+ *  - `@RequireAnyPermission(…)` at least one of the listed permissions.
  * A route with none of them is denied (and logged): a forgotten annotation
  * fails closed instead of exposing the endpoint.
  */
@@ -36,6 +40,17 @@ export class PermissionsGuard implements CanActivate {
       targets,
     );
     const principal = RequestContext.requirePrincipal();
+
+    const anyOf = this.reflector.getAllAndOverride<string[] | undefined>(
+      ANY_PERMISSION_KEY,
+      targets,
+    );
+    if (anyOf) {
+      if (anyOf.some((key) => principal.permissions.has(key))) return true;
+      throw new ForbiddenException(
+        principal.tenantId ? 'You do not have permission to do this' : 'Choose a business first',
+      );
+    }
 
     if (!required) {
       if (this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_ONLY_KEY, targets)) return true;

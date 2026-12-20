@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -19,7 +20,14 @@ import {
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator.js';
+import { BranchScheduleService } from './branch-schedule.service.js';
 import { BranchesService } from './branches.service.js';
+import {
+  type BranchClosureResponseDto,
+  type BranchScheduleResponseDto,
+  CreateClosureDto,
+  SetBusinessHoursDto,
+} from './dto/branch-schedule.dto.js';
 import {
   BranchSettingsResponseDto,
   CreateBranchDto,
@@ -32,7 +40,10 @@ import {
 @ApiBearerAuth('access-token')
 @Controller('branches')
 export class BranchesController {
-  constructor(private readonly branches: BranchesService) {}
+  constructor(
+    private readonly branches: BranchesService,
+    private readonly schedule: BranchScheduleService,
+  ) {}
 
   @Get()
   @RequirePermissions('branches.view')
@@ -89,6 +100,45 @@ export class BranchesController {
   @ApiUnprocessableEntityResponse({ description: 'BRANCH_ACTIVE' })
   remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
     return this.branches.remove(id);
+  }
+
+  @Get(':id/schedule')
+  @RequirePermissions('branches.view')
+  @ApiOperation({ summary: 'Opening hours, timezone and upcoming closures of a branch' })
+  getSchedule(@Param('id', ParseUUIDPipe) id: string): Promise<BranchScheduleResponseDto> {
+    return this.schedule.get(id);
+  }
+
+  @Put(':id/hours')
+  @RequirePermissions('settings.manage')
+  @ApiOperation({ summary: 'Replace the weekly opening hours (weekdays left out are closed)' })
+  setHours(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetBusinessHoursDto,
+  ): Promise<BranchScheduleResponseDto> {
+    return this.schedule.setHours(id, dto);
+  }
+
+  @Post(':id/closures')
+  @RequirePermissions('settings.manage')
+  @ApiOperation({ summary: 'Close the branch on a date (holiday, maintenance)' })
+  @ApiConflictResponse({ description: 'CLOSURE_EXISTS' })
+  addClosure(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateClosureDto,
+  ): Promise<BranchClosureResponseDto> {
+    return this.schedule.addClosure(id, dto);
+  }
+
+  @Delete(':id/closures/:closureId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermissions('settings.manage')
+  @ApiOperation({ summary: 'Reopen the branch on a closed date' })
+  removeClosure(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('closureId', ParseUUIDPipe) closureId: string,
+  ): Promise<void> {
+    return this.schedule.removeClosure(id, closureId);
   }
 
   @Get(':id/settings')

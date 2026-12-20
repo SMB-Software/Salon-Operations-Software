@@ -166,6 +166,21 @@ export class BranchesService {
     });
   }
 
+  /**
+   * A live branch the principal may access, with its effective timezone (the
+   * branch's own, else the business's). 404 otherwise. For other modules.
+   */
+  async requireAccessible(
+    tx: Tx,
+    branchId: string,
+  ): Promise<Branch & { effectiveTimezone: string }> {
+    const branch = await this.find(tx, branchId);
+    return {
+      ...branch,
+      effectiveTimezone: branch.timezone ?? RequestContext.requireTenantRegion().timezone,
+    };
+  }
+
   /** 422 unless every id is a live branch of the tenant (used for member branch access). */
   async assertBranchesExist(tx: Tx, tenantId: string, ids: readonly string[]): Promise<void> {
     if (!ids.length) return;

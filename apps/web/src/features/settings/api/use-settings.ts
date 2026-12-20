@@ -3,6 +3,9 @@
 import type {
   AuditLogEntry,
   Branch,
+  BranchClosure,
+  BranchSchedule,
+  BusinessHours,
   Member,
   MembershipStatus,
   PermissionInfo,
@@ -186,3 +189,38 @@ export function useAuditLog(filters: AuditFilters) {
     getNextPageParam: (last) => last.meta.nextCursor ?? undefined,
   });
 }
+
+// --- Branch opening hours & closures (Phase 2) ------------------------------------
+
+export function useBranchSchedule(branchId: string | null) {
+  return useQuery({
+    queryKey: ['branches', 'schedule', branchId ?? ''],
+    queryFn: () => api.get<BranchSchedule>(`/branches/${branchId}/schedule`),
+    enabled: Boolean(branchId),
+  });
+}
+
+function useScheduleMutation<TInput, TResult>(fn: (input: TInput) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['branches', 'schedule'] });
+      await queryClient.invalidateQueries({ queryKey: ['appointments', 'calendar'] });
+    },
+  });
+}
+
+export const useSetBusinessHours = () =>
+  useScheduleMutation(({ branchId, hours }: { branchId: string; hours: BusinessHours[] }) =>
+    api.put<BranchSchedule>(`/branches/${branchId}/hours`, { hours }),
+  );
+export const useAddClosure = () =>
+  useScheduleMutation(
+    ({ branchId, ...input }: { branchId: string; date: string; reason?: string | null }) =>
+      api.post<BranchClosure>(`/branches/${branchId}/closures`, input),
+  );
+export const useRemoveClosure = () =>
+  useScheduleMutation(({ branchId, closureId }: { branchId: string; closureId: string }) =>
+    api.delete(`/branches/${branchId}/closures/${closureId}`),
+  );

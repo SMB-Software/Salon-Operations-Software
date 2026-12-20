@@ -1,5 +1,6 @@
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response-envelope.interceptor.js';
@@ -8,12 +9,16 @@ import { AppConfigModule } from './config/config.module.js';
 import { AppConfigService } from './config/app-config.service.js';
 import { DatabaseModule } from './database/database.module.js';
 import { AccessControlModule } from './modules/access-control/access-control.module.js';
+import { AppointmentsModule } from './modules/appointments/appointments.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { BranchesModule } from './modules/branches/branches.module.js';
+import { CustomersModule } from './modules/customers/customers.module.js';
+import { EmployeesModule } from './modules/employees/employees.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
+import { ServicesModule } from './modules/services/services.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 
@@ -30,6 +35,9 @@ import { UsersModule } from './modules/users/users.module.js';
       }),
     }),
 
+    // In-process domain events, emitted after commit (docs/10 boundary rule 4).
+    EventEmitterModule.forRoot({ wildcard: false, ignoreErrors: false }),
+
     // Cross-cutting (global providers)
     AuditModule,
     MailModule,
@@ -41,6 +49,11 @@ import { UsersModule } from './modules/users/users.module.js';
     BranchesModule,
     UsersModule,
     PlatformModule,
+    // Phase 2: core salon operations
+    CustomersModule,
+    ServicesModule,
+    EmployeesModule,
+    AppointmentsModule,
     HealthModule,
   ],
   providers: [

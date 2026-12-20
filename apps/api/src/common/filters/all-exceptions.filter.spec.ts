@@ -61,6 +61,17 @@ describe('AllExceptionsFilter', () => {
     expect(run(error).statusCode).toBe(409);
   });
 
+  it('maps exclusion-constraint violations (overlapping bookings) to 409', () => {
+    const error = new Prisma.PrismaClientKnownRequestError('Database error. Code: `23P01`.', {
+      code: 'P2039',
+      clientVersion: 'test',
+      meta: { driverAdapterError: { cause: { originalCode: '23P01', originalMessage: 'x' } } },
+    });
+    const { statusCode, body } = run(error);
+    expect(statusCode).toBe(409);
+    expect(body.error.code).toBe('CONFLICT');
+  });
+
   it('hides internals of unexpected errors', () => {
     const { statusCode, body } = run(new Error('relation "secret_table" does not exist'));
     expect(statusCode).toBe(500);

@@ -10,7 +10,10 @@ import { PERMISSION_CATALOG } from '@salon/shared';
 import { AppModule } from '../src/app.module.js';
 import { AUTHENTICATED_ONLY_KEY } from '../src/modules/auth/decorators/authenticated.decorator.js';
 import { IS_PUBLIC_KEY } from '../src/modules/auth/decorators/public.decorator.js';
-import { REQUIRED_PERMISSIONS_KEY } from '../src/modules/auth/decorators/require-permissions.decorator.js';
+import {
+  ANY_PERMISSION_KEY,
+  REQUIRED_PERMISSIONS_KEY,
+} from '../src/modules/auth/decorators/require-permissions.decorator.js';
 
 interface RouteRule {
   route: string;
@@ -43,15 +46,17 @@ describe('route access declarations', () => {
           route: `${metatype.name}.${name}`,
           isPublic: Boolean(reflector.getAllAndOverride(IS_PUBLIC_KEY, targets)),
           authenticated: Boolean(reflector.getAllAndOverride(AUTHENTICATED_ONLY_KEY, targets)),
-          permissions: reflector.getAllAndOverride<string[]>(REQUIRED_PERMISSIONS_KEY, targets),
+          permissions:
+            reflector.getAllAndOverride<string[]>(REQUIRED_PERMISSIONS_KEY, targets) ??
+            reflector.getAllAndOverride<string[]>(ANY_PERMISSION_KEY, targets),
         });
       }
     }
     await moduleRef.close();
   });
 
-  it('finds the Phase 1 routes', () => {
-    expect(rules.length).toBeGreaterThan(40);
+  it('finds the Phase 1 and Phase 2 routes', () => {
+    expect(rules.length).toBeGreaterThan(100);
   });
 
   it('gives every route exactly one access rule', () => {
