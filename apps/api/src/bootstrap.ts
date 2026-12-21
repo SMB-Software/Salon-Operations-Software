@@ -21,7 +21,8 @@ export function configureApp(app: INestApplication): void {
   app.enableCors({
     origin: config.get('CORS_ORIGINS'),
     credentials: true,
-    exposedHeaders: [REQUEST_ID_HEADER],
+    // Downloads (exports, receipts) name their file in Content-Disposition.
+    exposedHeaders: [REQUEST_ID_HEADER, 'Content-Disposition'],
   });
 
   // URI versioning: /api/v1/...

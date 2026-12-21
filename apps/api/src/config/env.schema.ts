@@ -91,6 +91,27 @@ export const envSchema = z
     SMTP_USER: z.string().optional(),
     SMTP_PASSWORD: z.string().optional(),
 
+    // --- File storage (receipts; ADR-021) --------------------------------------
+    /**
+     * local: files on disk under STORAGE_LOCAL_DIR, served by the API through
+     * signed links. supabase: a private Supabase Storage bucket. memory: tests.
+     */
+    STORAGE_DRIVER: z.enum(['local', 'supabase', 'memory']).default('local'),
+    STORAGE_LOCAL_DIR: z.string().min(1).default('./storage'),
+    /** How long a link to a stored file works (seconds). */
+    STORAGE_LINK_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+    /** Key that signs local file links; derived from JWT_ACCESS_SECRET when unset. */
+    STORAGE_SIGNING_SECRET: z.string().min(32).optional(),
+    /** Public base URL of this API (local file links point here). */
+    API_PUBLIC_URL: z.url().default('http://localhost:4000'),
+    SUPABASE_URL: z.url().optional(),
+    /** Server-side only; never sent to browsers. */
+    SUPABASE_SERVICE_ROLE_KEY: z.string().min(20).optional(),
+    SUPABASE_STORAGE_BUCKET: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9._-]{1,62}$/)
+      .default('salon-files'),
+
     // --- Defaults for new tenants (pre-fill the onboarding form only) ---------
     PLATFORM_DEFAULT_COUNTRY: z
       .string()
@@ -120,6 +141,23 @@ export const envSchema = z
     }
     if (env.MAIL_TRANSPORT === 'smtp' && !env.SMTP_HOST) {
       ctx.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'is required for smtp' });
+    }
+    if (env.NODE_ENV === 'production' && env.STORAGE_DRIVER === 'memory') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STORAGE_DRIVER'],
+        message: 'must be "local" or "supabase" in production (memory loses files)',
+      });
+    }
+    if (
+      env.STORAGE_DRIVER === 'supabase' &&
+      (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SUPABASE_URL'],
+        message: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for supabase storage',
+      });
     }
     if (env.REFRESH_TOKEN_TTL_DAYS > env.REFRESH_TOKEN_ABSOLUTE_TTL_DAYS) {
       ctx.addIssue({

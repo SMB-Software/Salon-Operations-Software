@@ -138,7 +138,7 @@ describe('BookingSheet', () => {
         { serviceId: 'svc-colour', employeeId: 'emp-kumari', startsAt: '2030-01-07T05:00:00.000Z' },
       ],
     });
-  });
+  }, 15_000); // many userEvent steps: ~1 s alone, slower when every package tests in parallel
 
   it('offers “Book anyway” outside opening hours, and never for a double booking', async () => {
     const user = userEvent.setup();

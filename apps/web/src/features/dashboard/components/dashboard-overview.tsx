@@ -30,12 +30,13 @@ import {
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AppointmentStatusBadge } from '@/features/appointments/components/appointment-status';
-import { useDailySales } from '@/features/sales/api/use-sales';
+import { useDashboardSummary } from '@/features/reports/api/use-reports';
 import { formatDateTime, formatMoney, type FormatContext } from '@/lib/format';
 import { useFormatContext } from '@/lib/session';
 import { usePermission, useSessionStore } from '@/stores/session-store';
 import { useBranchesToday, useNewClientCount, useNow } from '../api/use-dashboard';
 import { summariseToday, type TodaySummary } from '../lib/today-summary';
+import { BusinessOverview } from './business-overview';
 import { SystemStatusCard } from './system-status-card';
 
 /** Rows shown on the dashboard; the calendar has the rest. */
@@ -95,6 +96,8 @@ function Today({
   const canViewClients = usePermission('customers.view');
   const canViewStaff = usePermission('employees.view');
   const canViewSales = usePermission('reports.view');
+  const canViewFinance = usePermission('reports.financial.view');
+  const canViewStock = usePermission('inventory.view');
   const canSeeSchedule = canViewAll || canViewOwn;
 
   // Each branch's own "today", in its own time zone.
@@ -107,10 +110,12 @@ function Today({
   const today = localDate(now, ctx.timeZone);
   const monthStart = zonedTimeToUtc(`${today.slice(0, 7)}-01`, 0, ctx.timeZone).toISOString();
   const newClients = useNewClientCount(monthStart, canViewClients);
-  const takings = useDailySales(
-    { branchId: branches.length === 1 ? branches[0]!.id : undefined, from: today, to: today },
-    { enabled: canViewSales },
+  // Sales, profit and stock in one call; the API fills only what the role may see.
+  const overview = useDashboardSummary(
+    branches.length === 1 ? branches[0]!.id : null,
+    canViewSales || canViewFinance || canViewStock,
   );
+  const takings = overview.data?.sales?.today;
 
   const summary = feed.calendars
     ? summariseToday(
@@ -145,14 +150,10 @@ function Today({
         key="takings"
         label="Takings today"
         icon={Banknote}
-        value={
-          takings.data
-            ? formatMoney(takings.data.totals.collected, ctx, { wholeUnits: true })
-            : null
-        }
+        value={takings ? formatMoney(takings.collected, ctx, { wholeUnits: true }) : null}
         hint={
-          takings.data
-            ? `${takings.data.totals.invoiceCount} invoices · net sales ${formatMoney(takings.data.totals.netSales, ctx, { wholeUnits: true })}`
+          takings
+            ? `${takings.invoiceCount} invoices · net sales ${formatMoney(takings.netSales, ctx, { wholeUnits: true })}`
             : undefined
         }
       />
@@ -184,6 +185,8 @@ function Today({
           {tiles}
         </section>
       )}
+
+      {overview.data && <BusinessOverview summary={overview.data} ctx={ctx} />}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

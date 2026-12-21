@@ -33,6 +33,9 @@ const ENTITY_TYPES: { value: string; label: string }[] = [
   { value: 'branch', label: 'Branches' },
   { value: 'member', label: 'Team' },
   { value: 'role', label: 'Roles' },
+  { value: 'expense', label: 'Expenses' },
+  { value: 'expense-category', label: 'Expense categories' },
+  { value: 'report', label: 'Report exports' },
 ];
 const ALL = '__all__';
 

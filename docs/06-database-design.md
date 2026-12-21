@@ -253,6 +253,31 @@ Migration `20261224120000_phase6_inventory_suppliers`. Fifteen tenant tables, ea
 | purchase_orders | `UNIQUE (tenant_id, branch_id, sequence_number)`, `(tenant_id, status)`, `(tenant_id, supplier_id)`                                | Numbers, lists                        |
 | stock_transfers | `UNIQUE (tenant_id, from_branch_id, sequence_number)`, `(tenant_id, to_branch_id, status)`                                         | Numbers, incoming transfers           |
 
+## Phase 7 schema: expenses
+
+Migration `20261225120000_phase7_finance_analytics`. Three tenant tables with the RLS `tenant_isolation` policy, narrow grants and composite tenant foreign keys, plus an index for the reports. **No summary tables or materialised views**: the reports read the Phase 3–6 ledgers live ([ADR-020](20-architecture-decisions.md#adr-020-reports-read-the-ledgers-live)).
+
+| Table                 | Purpose                                                                                                                                                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `expense_categories`  | How a business groups its costs (seeded with defaults such as Rent and Electricity and water on first read); name unique ignoring case; retired, never deleted.                                                                                                                                  |
+| `expenses`            | A running cost at a branch: local `expense_date`, description, `amount numeric(14,2)` (positive), how it was paid (`CASH`, `CARD`, `BANK_TRANSFER`, `CHEQUE`, `OTHER`; informational, the cash drawer is not touched), payee, bill number, notes; `ACTIVE` or `VOID` with who voided it and why. |
+| `expense_attachments` | Receipt files: the storage key (unique), the original file name as a label, the type found from the content (JPEG, PNG, WebP, PDF), size, SHA-256, who uploaded it.                                                                                                                              |
+
+### Integrity rules (enforced in the database)
+
+- **A void expense is frozen.** A guard trigger refuses any change to a `VOID` row and to `created_by_*` / `created_at`; a check keeps the void columns consistent with the status. Grants allow no `DELETE` on expenses.
+- **Receipts are append-only.** `financial_row_append_only()` refuses updates; a trigger refuses adding or removing a receipt once its expense is void.
+- Checks: amount greater than zero, description and category name not blank, attachment size between 1 byte and 5 MB, content type from the allowed list, SHA-256 as 64 hex digits.
+
+### Indexes (Phase 7)
+
+| Table               | Index                                                                                           | Serves                            |
+| ------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------- |
+| expense_categories  | `UNIQUE (tenant_id, lower(name))`                                                               | Names                             |
+| expenses            | `(tenant_id, branch_id, expense_date)`, `(tenant_id, expense_date)`, `(tenant_id, category_id)` | Lists, P&L and the expense report |
+| expense_attachments | `UNIQUE (storage_key)`, `(tenant_id, expense_id)`                                               | Receipts of an expense            |
+| stock_movements     | `(tenant_id, business_date)` (added)                                                            | Cost of sales and stock valuation |
+
 ## Planned entities by phase
 
 Candidate entities from the brief, refined. Additions from the gap analysis are marked ★.

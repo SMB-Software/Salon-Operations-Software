@@ -232,6 +232,33 @@ export const PERMISSION_CATALOG = [
   },
   { key: 'suppliers.view', scope: 'TENANT', description: 'View suppliers' },
   { key: 'suppliers.manage', scope: 'TENANT', description: 'Add and change suppliers' },
+
+  // Tenant scope — Phase 7 finance and analytics.
+  {
+    key: 'expenses.view',
+    scope: 'TENANT',
+    description: 'View expenses and their receipts at accessible branches',
+  },
+  {
+    key: 'expenses.manage',
+    scope: 'TENANT',
+    description: 'Record, change and void expenses, attach receipts, manage expense categories',
+  },
+  {
+    key: 'reports.financial.view',
+    scope: 'TENANT',
+    description: 'View profit and loss, staff costs, stock valuation and expense reports',
+  },
+  {
+    key: 'reports.export',
+    scope: 'TENANT',
+    description: 'Download the reports you can see as CSV or Excel files',
+  },
+  {
+    key: 'data.export',
+    scope: 'TENANT',
+    description: "Download a complete copy of the business's data",
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

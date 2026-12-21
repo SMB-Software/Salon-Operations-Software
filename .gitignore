@@ -13,6 +13,9 @@ next-env.d.ts
 # Generated code
 apps/api/src/generated/
 
+# Uploaded files (STORAGE_DRIVER=local)
+apps/api/storage/
+
 # Testing
 coverage/
 test-results/

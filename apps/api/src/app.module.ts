@@ -16,6 +16,9 @@ import { BranchesModule } from './modules/branches/branches.module.js';
 import { CommissionsModule } from './modules/commissions/commissions.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
 import { EmployeesModule } from './modules/employees/employees.module.js';
+import { DashboardModule } from './modules/dashboard/dashboard.module.js';
+import { DataExportModule } from './modules/data-export/data-export.module.js';
+import { ExpensesModule } from './modules/expenses/expenses.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module.js';
@@ -26,6 +29,7 @@ import { PayrollModule } from './modules/payroll/payroll.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { SalesModule } from './modules/sales/sales.module.js';
+import { StorageModule } from './modules/storage/storage.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
 import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
@@ -50,6 +54,7 @@ import { UsersModule } from './modules/users/users.module.js';
     // Cross-cutting (global providers)
     AuditModule,
     MailModule,
+    StorageModule,
 
     // Feature modules (docs/10-backend-architecture.md lists the planned modules)
     AuthModule,
@@ -76,6 +81,10 @@ import { UsersModule } from './modules/users/users.module.js';
     // Phase 6: inventory and suppliers
     SuppliersModule,
     InventoryModule,
+    // Phase 7: finance and analytics
+    ExpensesModule,
+    DashboardModule,
+    DataExportModule,
     HealthModule,
   ],
   providers: [

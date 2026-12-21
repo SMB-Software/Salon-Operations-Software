@@ -73,4 +73,12 @@ describe('validateEnv', () => {
       }),
     ).toThrow(/REFRESH_TOKEN_TTL_DAYS/);
   });
+
+  it('refuses in-memory file storage in production and needs Supabase keys for supabase', () => {
+    expect(() => validateEnv({ ...production, STORAGE_DRIVER: 'memory' })).toThrow(
+      /STORAGE_DRIVER/,
+    );
+    expect(() => validateEnv({ ...base, STORAGE_DRIVER: 'supabase' })).toThrow(/SUPABASE_URL/);
+    expect(validateEnv(base).STORAGE_DRIVER).toBe('local');
+  });
 });

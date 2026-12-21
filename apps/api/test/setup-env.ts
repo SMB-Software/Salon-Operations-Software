@@ -26,3 +26,5 @@ process.env.WEB_APP_URL = 'http://localhost:3000';
 process.env.CORS_ORIGINS = 'http://localhost:3000';
 // Suites sign in many times from one address; throttling has its own test.
 process.env.THROTTLE_ENABLED = 'false';
+// Receipts live in memory; nothing is written to disk.
+process.env.STORAGE_DRIVER = 'memory';

@@ -26,7 +26,7 @@ describe('navigation', () => {
     expect(titles(['platform.tenants.view'])).toContain('Platform');
   });
 
-  it('marks Phase 0–6 modules as available', () => {
+  it('marks Phase 0–7 modules as available', () => {
     const available = navigation.flatMap((g) => g.items).filter(isAvailable);
     expect(available.map((i) => i.href)).toEqual([
       '/dashboard',
@@ -40,6 +40,7 @@ describe('navigation', () => {
       '/payroll',
       '/packages',
       '/inventory',
+      '/expenses',
       '/reports',
       '/settings',
       '/platform/tenants',
@@ -79,6 +80,16 @@ describe('navigation', () => {
     expect(hrefs(['purchase-orders.receive'])).toContain('/inventory');
     expect(hrefs(['suppliers.view'])).toContain('/inventory');
     expect(hrefs(['sales.create'])).not.toContain('/inventory');
+  });
+
+  it('shows Expenses and Reports to finance roles, Reports for stock value too', () => {
+    const hrefs = (perms: string[]) =>
+      visibleNavigation(new Set(perms)).flatMap((g) => g.items.map((i) => i.href));
+    expect(hrefs(['expenses.view'])).toContain('/expenses');
+    expect(hrefs(['reports.financial.view'])).toContain('/reports');
+    expect(hrefs(['inventory.view'])).toContain('/reports');
+    expect(hrefs(['sales.create'])).not.toEqual(expect.arrayContaining(['/expenses']));
+    expect(hrefs(['sales.create'])).not.toContain('/reports');
   });
 
   it('has a message for every item and group', async () => {

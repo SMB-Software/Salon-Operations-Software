@@ -167,3 +167,31 @@ Tips go into the same ledger as kind `TIP`, so payroll pays commission and tips 
 When `inventory` is not loaded, `PRODUCT` lines answer 422 `NOT_AVAILABLE` and services sell without taking stock.
 
 **Consequences.** Stock moves in the sale's transaction, with the ledger triggers (append-only movements, balance = Σ movements at commit, negative stock refused unless allowed) as a second line of defence. Checkout does a little more work: a recipe query, one balance lock and one movement per product used. `sales` depends only on its own interfaces; commission rules may target `PRODUCT` lines like any other.
+
+## ADR-020: Reports read the ledgers live
+
+**Context.** Phase 7 reports (profit and loss, sales, staff costs, stock value, expenses, client benefits) summarise the documents of Phases 3–6: invoices and their items, credit notes, payments, commissions, payroll runs, stock movements and expenses. The roadmap suggested summary tables or materialised views. Every tenant table is protected by row-level security ([ADR-002](#adr-002-shared-schema-multi-tenancy-with-postgresql-rls)); Postgres materialised views do not carry RLS, and refreshing summary tables needs a job runner, which arrives only in Phase 8. A salon writes hundreds, not millions, of documents a day.
+
+**Decision.** Reports are plain `SELECT`s over the source tables, run in the caller's tenant transaction (so RLS applies), filtered by local business date and the caller's branches, with the arithmetic that turns sums into a statement in `@salon/shared` (`profitAndLoss`, `percentOf`, `staffTotalCost`), where the web app and the tests use the same code. Rules that keep the figures consistent with the documents:
+
+- Sales count on the invoice's business date and leave voided invoices out; refunds count on the credit note's date; money collected counts on the payment's date (cash basis for "collected").
+- Gift vouchers sold are a liability, not revenue; tips are passed to staff, not revenue and not a cost.
+- Product cost is the stock movements' cost at the time (receipt cost), so cost of sales matches the stock ledger; consumables are the movements of services' recipes.
+- Commissions count when earned; payroll counts once the run is approved or locked, by the run's end date, as gross pay minus the commissions and tips it carries (already counted), plus employer contributions. Draft runs are reported as a warning.
+- A range is limited to 366 days; daily breakdowns up to 62 days, monthly beyond.
+
+An index on `stock_movements (tenant_id, business_date)` was added for valuation and cost of sales.
+
+**Consequences.** Figures are always current and reconcile with the documents by construction (the Phase 7 e2e suite checks it). If a report becomes slow for a large tenant, the fix is a per-tenant summary table maintained in the same transaction as the documents (as stock balances are) or refreshed by the Phase 8 worker, kept behind RLS; not a materialised view. Report queries are read-only and bounded by the range limit.
+
+## ADR-021: File storage port
+
+**Context.** Expenses need receipt photos and PDFs (BR-F1), the first files the product stores. Deployments differ: a single server with a disk in development and small installs, Supabase Storage in the hosted product. Files hold personal and financial data and must stay inside their tenant.
+
+**Decision.** A `FileStorage` port (`put`, `get`, `remove`, `link`) with three drivers chosen by `STORAGE_DRIVER`: `local` (a directory, default), `supabase` (Storage REST API with the service-role key, private bucket, its own signed URLs) and `memory` (tests; refused in production).
+
+- **Uploads go through the API**, never straight to storage: multipart, 5 MB limit, one file, and the type is decided by the file's **content** (magic bytes for JPEG, PNG, WebP, PDF), not its name or the browser's claim. The stored key is generated (`tenants/{tenantId}/expenses/{expenseId}/{uuid}.{ext}`); the user's file name is kept only as a label. The file is written before the row and removed if the row fails; removing a receipt deletes the file after the transaction commits.
+- **Downloads use short-lived signed links** (default 5 minutes): the API checks access (`expenses.view` and branch access) and returns a link. For local and memory storage the link is `GET /files/:token`, a public route whose token is an HMAC-signed claim of key, name, type and expiry (`STORAGE_SIGNING_SECRET`, or a key derived from the JWT secret), served with `Content-Security-Policy: sandbox` and `nosniff`; Supabase links come from Supabase.
+- The tenant data export reads files through the same port.
+
+**Consequences.** No browser ever writes to the bucket and no unsigned path exposes a file. Swapping providers (S3, R2) is a new driver. Uploads cost API bandwidth, which is acceptable at 5 MB. Virus scanning is not done; the content check and the sandbox header limit what a hostile file can do.

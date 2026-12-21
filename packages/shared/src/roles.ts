@@ -102,6 +102,24 @@ const STOCK_SETUP = [
   'suppliers.manage',
 ] as const satisfies readonly PermissionKey[];
 
+/**
+ * Phase 7: running costs (rent, utilities, petty cash) with their receipts,
+ * recorded by whoever pays them at a branch, and the reports a user can see
+ * as files.
+ */
+const EXPENSES = [
+  'expenses.view',
+  'expenses.manage',
+  'reports.export',
+] as const satisfies readonly PermissionKey[];
+
+/**
+ * Phase 7: profit and loss, staff costs and stock valuation. They show
+ * payroll and margins, so they stay with administrators and accountants. A
+ * full copy of the business's data (`data.export`) is the owner's alone.
+ */
+const FINANCIAL_REPORTS = ['reports.financial.view'] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -142,6 +160,8 @@ export const SYSTEM_TENANT_ROLES = [
       'loyalty.manage',
       ...STOCK_CONTROL,
       ...STOCK_SETUP,
+      ...EXPENSES,
+      ...FINANCIAL_REPORTS,
     ],
     allBranchesByDefault: true,
   },
@@ -164,6 +184,7 @@ export const SYSTEM_TENANT_ROLES = [
       ...OWN_PAY,
       ...CLIENT_BENEFITS,
       ...STOCK_CONTROL,
+      ...EXPENSES,
     ],
     allBranchesByDefault: false,
   },
@@ -212,6 +233,9 @@ export const SYSTEM_TENANT_ROLES = [
       // Phase 6: stock on hand and its value, and who it is bought from.
       'inventory.view',
       'suppliers.view',
+      // Phase 7: records expenses and reads the financial reports.
+      ...EXPENSES,
+      ...FINANCIAL_REPORTS,
     ],
     allBranchesByDefault: true,
   },

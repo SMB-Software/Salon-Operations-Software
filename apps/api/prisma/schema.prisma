@@ -1,5 +1,5 @@
 // =============================================================================
-// Salon platform — Prisma schema (Phases 0–3)
+// Salon platform — Prisma schema (Phases 0–7)
 //
 // Conventions (docs/06-database-design.md):
 //  * Models are PascalCase and map to snake_case plural tables; fields are
@@ -210,6 +210,7 @@ model Tenant {
   products          Product[]
   suppliers         Supplier[]
   inventorySettings InventorySetting?
+  expenseCategories ExpenseCategory[]
 
   @@index([status])
   @@map("tenants")
@@ -306,6 +307,7 @@ model Branch {
   adjustments     StockAdjustment[]
   transfersOut    StockTransfer[]       @relation("TransferFrom")
   transfersIn     StockTransfer[]       @relation("TransferTo")
+  expenses        Expense[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -2567,6 +2569,8 @@ model StockMovement {
   @@index([tenantId, createdAt])
   @@index([tenantId, invoiceId])
   @@index([tenantId, batchId])
+  /// Cost of sales and stock losses by business date (Phase 7 reports).
+  @@index([tenantId, businessDate])
   @@map("stock_movements")
 }
 
@@ -2787,4 +2791,111 @@ model StockTransferItem {
   @@unique([tenantId, id])
   @@index([tenantId, transferId])
   @@map("stock_transfer_items")
+}
+
+// =============================================================================
+// Phase 7 — finance (expenses module).
+//
+// Running costs of a branch with their receipts (BR-F1). An expense is
+// changed until it is voided; a voided expense is kept (trigger), never
+// deleted, and reports leave it out. Receipt files live in the file storage
+// (ADR-021); expense_attachments keeps their server-made keys. Reports and the
+// dashboard read these tables and the Phase 3–6 ledgers live (ADR-020).
+// =============================================================================
+
+enum ExpensePaymentMethod {
+  CASH
+  CARD
+  BANK_TRANSFER
+  CHEQUE
+  OTHER
+
+  @@map("expense_payment_method")
+}
+
+enum ExpenseStatus {
+  ACTIVE
+  VOID
+
+  @@map("expense_status")
+}
+
+/// What an expense is for (rent, utilities...). Names unique ignoring case;
+/// retired, never deleted (expenses refer to them).
+model ExpenseCategory {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String   @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  expenses Expense[]
+
+  @@unique([tenantId, id])
+  @@map("expense_categories")
+}
+
+/// A cost paid by a branch on a local date (BR-F1).
+model Expense {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  tenantId      String               @map("tenant_id") @db.Uuid
+  branchId      String               @map("branch_id") @db.Uuid
+  categoryId    String               @map("category_id") @db.Uuid
+  /// Local date the cost belongs to: reports group by it.
+  expenseDate   DateTime             @map("expense_date") @db.Date
+  description   String               @db.VarChar(255)
+  amount        Decimal              @db.Decimal(14, 2)
+  paymentMethod ExpensePaymentMethod @default(CASH) @map("payment_method")
+  /// Who was paid.
+  payee         String?              @db.VarChar(150)
+  /// Their bill or receipt number.
+  reference     String?              @db.VarChar(100)
+  notes         String?              @db.VarChar(1000)
+  status        ExpenseStatus        @default(ACTIVE)
+  createdById   String?              @map("created_by_id") @db.Uuid
+  createdByName String?              @map("created_by_name") @db.VarChar(150)
+  voidedAt      DateTime?            @map("voided_at") @db.Timestamptz(6)
+  voidedById    String?              @map("voided_by_id") @db.Uuid
+  voidedByName  String?              @map("voided_by_name") @db.VarChar(150)
+  voidReason    String?              @map("void_reason") @db.VarChar(255)
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  category    ExpenseCategory     @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  attachments ExpenseAttachment[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, expenseDate])
+  @@index([tenantId, expenseDate])
+  @@index([tenantId, categoryId])
+  @@map("expenses")
+}
+
+/// A receipt photo or PDF of an expense. The file is in the file storage
+/// under `storage_key`, made by the server (never from the file's name).
+model ExpenseAttachment {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  expenseId      String   @map("expense_id") @db.Uuid
+  storageKey     String   @map("storage_key") @db.VarChar(255)
+  /// The uploaded name, cleaned, for downloads.
+  fileName       String   @map("file_name") @db.VarChar(200)
+  /// Sniffed from the content: image/jpeg, image/png, image/webp or application/pdf.
+  contentType    String   @map("content_type") @db.VarChar(100)
+  sizeBytes      Int      @map("size_bytes")
+  sha256         String   @db.Char(64)
+  uploadedById   String?  @map("uploaded_by_id") @db.Uuid
+  uploadedByName String?  @map("uploaded_by_name") @db.VarChar(150)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  expense Expense @relation(fields: [tenantId, expenseId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([storageKey])
+  @@index([tenantId, expenseId])
+  @@map("expense_attachments")
 }

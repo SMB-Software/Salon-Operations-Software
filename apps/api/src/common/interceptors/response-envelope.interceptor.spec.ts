@@ -1,4 +1,4 @@
-import type { CallHandler, ExecutionContext } from '@nestjs/common';
+import { type CallHandler, type ExecutionContext, StreamableFile } from '@nestjs/common';
 import { firstValueFrom, of } from 'rxjs';
 import { CursorPaginatedResult, TimeIdCursor } from '../dto/cursor-pagination.dto.js';
 import { PaginatedResult, PaginationQueryDto } from '../dto/pagination.dto.js';
@@ -39,6 +39,11 @@ describe('ResponseEnvelopeInterceptor', () => {
     const id = '0193f0c4-0000-7000-8000-000000000001';
     expect(TimeIdCursor.decode(TimeIdCursor.encode(at, id))).toEqual({ createdAt: at, id });
     expect(TimeIdCursor.decode('not-a-cursor')).toBeNull();
+  });
+
+  it('sends files as they are', async () => {
+    const file = new StreamableFile(Buffer.from('a,b'));
+    expect(await wrap(file)).toBe(file);
   });
 
   it('leaves empty (204) responses empty', async () => {

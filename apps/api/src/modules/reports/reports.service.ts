@@ -1,48 +1,82 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, type StreamableFile } from '@nestjs/common';
 import {
-  addDays,
-  type PaymentMethodType,
-  type SalesFigures,
-  subtractMoney,
+  type ExportFormat,
+  localDate,
+  MAX_PERIOD_REPORT_DAYS,
+  profitAndLoss,
+  type ReportInterval,
+  reportInterval,
+  reportPeriods,
   sumMoney,
+  sumProfitAndLossInputs,
+  ZERO_PROFIT_AND_LOSS_INPUTS,
 } from '@salon/shared';
 import { RequestContext } from '../../common/context/request-context.js';
-import { businessRule } from '../../common/errors/reasoned.exception.js';
-import { PrismaService } from '../../database/prisma.service.js';
-import { Prisma } from '../../generated/prisma/client.js';
+import { exportSheets } from '../../common/export/file.js';
+import type { Sheet } from '../../common/export/table.js';
+import { PrismaService, type TenantTransaction } from '../../database/prisma.service.js';
+import { AuditService } from '../audit/audit.service.js';
 import { BranchesService } from '../branches/branches.service.js';
 import { TenantsService } from '../tenants/tenants.service.js';
-import type { DailySalesQuery, DailySalesReportDto, DailySalesRowDto } from './dto/reports.dto.js';
+import type {
+  ClientBenefitsReportDto,
+  DailySalesQuery,
+  DailySalesReportDto,
+  DailySalesRowDto,
+  ExpenseReportDto,
+  PeriodReportQuery,
+  ProfitAndLossReportDto,
+  SalesReportDto,
+  StaffCostReportDto,
+  StockValuationQuery,
+  StockValuationReportDto,
+} from './dto/reports.dto.js';
+import {
+  clientBenefits,
+  expenseBreakdown,
+  expensesByCategory,
+  profitAndLossInputs,
+  staffCosts,
+  stockValuation,
+} from './finance-queries.js';
+import { checkRange, type ReportScope, resolveScope } from './report-scope.js';
+import {
+  clientBenefitsSheets,
+  dailySalesSheets,
+  expenseReportSheets,
+  profitAndLossSheets,
+  salesSheets,
+  staffCostSheets,
+  stockValuationSheets,
+} from './report-sheets.js';
+import {
+  itemSales,
+  paymentMix,
+  salesFigures,
+  staffSales,
+  totalsOf,
+  ZERO_FIGURES,
+} from './sales-queries.js';
 
-/** Longest range of one report, in days (inclusive). */
+type Tx = TenantTransaction;
+
+/** Longest range of the daily sales report, in days (inclusive). */
 export const MAX_REPORT_DAYS = 31;
 
-interface InvoiceDay {
-  date: string;
-  invoice_count: number;
-  void_count: number;
-  gross: string;
-  discounts: string;
-  net: string;
-  service_charge: string;
-  tax: string;
-  vouchers: string;
-  invoiced: string;
-  tips: string;
-}
-
-interface MoneyDay {
-  date: string;
-  amount: string;
-}
+export type ReportName =
+  | 'daily-sales'
+  | 'sales'
+  | 'profit-and-loss'
+  | 'staff-costs'
+  | 'stock-valuation'
+  | 'expenses'
+  | 'client-benefits';
 
 /**
- * Sales reports (read model over the sales tables; raw SQL, RLS applies).
- *
- * Invoice figures count invoices by their business date and leave voided
- * ones out (a void cancels the sale). Refunds count by the credit note's
- * date, money collected by the payment's date (cash basis: a voided
- * invoice's payment and its reversal both appear, on their own days).
+ * Reports (BR-F2): a read model over the sales, compensation, benefits,
+ * stock and expense tables, queried live under RLS (ADR-020). Every report
+ * is limited to the branches the caller may see (BR-F3) and counts each
+ * document on its local business date.
  */
 @Injectable()
 export class ReportsService {
@@ -50,204 +84,267 @@ export class ReportsService {
     private readonly prisma: PrismaService,
     private readonly branches: BranchesService,
     private readonly tenants: TenantsService,
+    private readonly audit: AuditService,
   ) {}
 
   dailySales(query: DailySalesQuery): Promise<DailySalesReportDto> {
-    if (query.to < query.from) {
-      throw businessRule('INVALID_RANGE', '"to" must not be before "from"');
-    }
-    if (addDays(query.from, MAX_REPORT_DAYS - 1) < query.to) {
-      throw businessRule('RANGE_TOO_LONG', `A report covers at most ${MAX_REPORT_DAYS} days`);
-    }
+    checkRange(query.from, query.to, MAX_REPORT_DAYS);
     return this.prisma.withCurrentTenant(async (tx) => {
-      const tenantId = RequestContext.requireTenantId();
-      if (query.branchId) await this.branches.requireAccessible(tx, query.branchId);
-      const allowed = query.branchId ? [query.branchId] : RequestContext.branchFilter();
-      const branchIds = allowed ? [...allowed] : null;
-      const branchClause = (column: Prisma.Sql) =>
-        branchIds ? Prisma.sql`AND ${column} = ANY(${branchIds}::uuid[])` : Prisma.empty;
-      const from = query.from;
-      const to = query.to;
-      const range = (column: Prisma.Sql) =>
-        Prisma.sql`${column} BETWEEN ${from}::date AND ${to}::date`;
-
-      const invoiceDays = await tx.$queryRaw<InvoiceDay[]>`
-        WITH lines AS (
-          SELECT ii.invoice_id,
-                 sum(CASE WHEN ii.type <> 'GIFT_VOUCHER' THEN round(ii.quantity * ii.unit_price, 2) ELSE 0 END) AS gross,
-                 sum(CASE WHEN ii.type <> 'GIFT_VOUCHER' THEN ii.net_amount ELSE 0 END) AS net,
-                 sum(CASE WHEN ii.type = 'GIFT_VOUCHER' THEN ii.line_total ELSE 0 END) AS vouchers
-            FROM invoice_items ii
-            JOIN invoices i ON i.tenant_id = ii.tenant_id AND i.id = ii.invoice_id
-           WHERE ii.tenant_id = ${tenantId}::uuid AND ${range(Prisma.sql`i.business_date`)}
-                 ${branchClause(Prisma.sql`i.branch_id`)}
-           GROUP BY ii.invoice_id
-        )
-        SELECT to_char(i.business_date, 'YYYY-MM-DD') AS date,
-               (count(*) FILTER (WHERE i.status <> 'VOID'))::int AS invoice_count,
-               (count(*) FILTER (WHERE i.status = 'VOID'))::int AS void_count,
-               coalesce(sum(l.gross) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS gross,
-               coalesce(sum(i.discount_total) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS discounts,
-               coalesce(sum(l.net) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS net,
-               coalesce(sum(i.service_charge_total) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS service_charge,
-               coalesce(sum(i.tax_total) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS tax,
-               coalesce(sum(l.vouchers) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS vouchers,
-               coalesce(sum(i.total) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS invoiced,
-               coalesce(sum(i.tip_total) FILTER (WHERE i.status <> 'VOID'), 0.00)::text AS tips
-          FROM invoices i
-          JOIN lines l ON l.invoice_id = i.id
-         WHERE i.tenant_id = ${tenantId}::uuid AND ${range(Prisma.sql`i.business_date`)}
-               ${branchClause(Prisma.sql`i.branch_id`)}
-         GROUP BY i.business_date`;
-
-      const refundDays = await tx.$queryRaw<MoneyDay[]>`
-        SELECT to_char(c.business_date, 'YYYY-MM-DD') AS date, sum(c.total)::text AS amount
-          FROM credit_notes c
-         WHERE c.tenant_id = ${tenantId}::uuid AND ${range(Prisma.sql`c.business_date`)}
-               ${branchClause(Prisma.sql`c.branch_id`)}
-         GROUP BY c.business_date`;
-
-      const collectedDays = await tx.$queryRaw<MoneyDay[]>`
-        SELECT to_char(p.business_date, 'YYYY-MM-DD') AS date,
-               sum(CASE WHEN p.kind = 'PAYMENT' THEN p.amount ELSE -p.amount END)::text AS amount
-          FROM payments p
-         WHERE p.tenant_id = ${tenantId}::uuid AND ${range(Prisma.sql`p.business_date`)}
-               ${branchClause(Prisma.sql`p.branch_id`)}
-         GROUP BY p.business_date`;
-
-      const paymentMix = await tx.$queryRaw<
-        {
-          method_name: string;
-          method_type: PaymentMethodType;
-          received: string;
-          refunded: string;
-        }[]
-      >`
-        SELECT p.method_name, p.method_type::text AS method_type,
-               coalesce(sum(p.amount) FILTER (WHERE p.kind = 'PAYMENT'), 0.00)::text AS received,
-               coalesce(sum(p.amount) FILTER (WHERE p.kind = 'REFUND'), 0.00)::text AS refunded
-          FROM payments p
-         WHERE p.tenant_id = ${tenantId}::uuid AND ${range(Prisma.sql`p.business_date`)}
-               ${branchClause(Prisma.sql`p.branch_id`)}
-         GROUP BY p.method_name, p.method_type
-         ORDER BY sum(CASE WHEN p.kind = 'PAYMENT' THEN p.amount ELSE -p.amount END) DESC, p.method_name`;
-
-      const services = await tx.$queryRaw<
-        { service_id: string | null; name: string; quantity: string; net: string }[]
-      >`
-        SELECT ii.service_id, min(ii.description) AS name,
-               trim_scale(sum(ii.quantity))::text AS quantity, sum(ii.net_amount)::text AS net
-          FROM invoice_items ii
-          JOIN invoices i ON i.tenant_id = ii.tenant_id AND i.id = ii.invoice_id
-         WHERE ii.tenant_id = ${tenantId}::uuid AND i.status <> 'VOID'
-               AND ii.type <> 'GIFT_VOUCHER' AND ${range(Prisma.sql`i.business_date`)}
-               ${branchClause(Prisma.sql`i.branch_id`)}
-         GROUP BY ii.service_id, CASE WHEN ii.service_id IS NULL THEN ii.description END
-         ORDER BY sum(ii.net_amount) DESC, name`;
-
-      const staff = await tx.$queryRaw<
-        { employee_id: string; name: string; services: number; net: string; tips: string }[]
-      >`
-        WITH work AS (
-          SELECT ii.employee_id, count(*) FILTER (WHERE ii.type = 'SERVICE') AS services,
-                 sum(ii.net_amount) AS net
-            FROM invoice_items ii
-            JOIN invoices i ON i.tenant_id = ii.tenant_id AND i.id = ii.invoice_id
-           WHERE ii.tenant_id = ${tenantId}::uuid AND i.status <> 'VOID'
-                 AND ii.employee_id IS NOT NULL AND ${range(Prisma.sql`i.business_date`)}
-                 ${branchClause(Prisma.sql`i.branch_id`)}
-           GROUP BY ii.employee_id
-        ), tips AS (
-          SELECT t.employee_id, sum(t.amount) AS tips
-            FROM invoice_tips t
-            JOIN invoices i ON i.tenant_id = t.tenant_id AND i.id = t.invoice_id
-           WHERE t.tenant_id = ${tenantId}::uuid AND i.status <> 'VOID'
-                 AND ${range(Prisma.sql`i.business_date`)}
-                 ${branchClause(Prisma.sql`i.branch_id`)}
-           GROUP BY t.employee_id
-        )
-        SELECT e.id AS employee_id, e.full_name AS name,
-               coalesce(w.services, 0)::int AS services,
-               coalesce(w.net, 0.00)::text AS net,
-               coalesce(t.tips, 0.00)::text AS tips
-          FROM work w
-          FULL JOIN tips t ON t.employee_id = w.employee_id
-          JOIN employees e ON e.tenant_id = ${tenantId}::uuid
-                          AND e.id = coalesce(w.employee_id, t.employee_id)
-         ORDER BY coalesce(w.net, 0) DESC, e.full_name`;
-
-      const byDate = new Map(invoiceDays.map((d) => [d.date, d]));
-      const refunds = new Map(refundDays.map((d) => [d.date, d.amount]));
-      const collected = new Map(collectedDays.map((d) => [d.date, d.amount]));
-      const days: DailySalesRowDto[] = [];
-      for (let date = from; date <= to; date = addDays(date, 1)) {
-        const d = byDate.get(date);
-        days.push({
-          date,
-          invoiceCount: d?.invoice_count ?? 0,
-          voidCount: d?.void_count ?? 0,
-          grossSales: money(d?.gross),
-          discounts: money(d?.discounts),
-          netSales: money(d?.net),
-          serviceCharge: money(d?.service_charge),
-          tax: money(d?.tax),
-          giftVouchersSold: money(d?.vouchers),
-          invoiced: money(d?.invoiced),
-          refunds: money(refunds.get(date)),
-          tips: money(d?.tips),
-          collected: money(collected.get(date)),
-        });
-      }
-
+      const scope = await resolveScope(tx, this.branches, query);
+      const byDay = await salesFigures(tx, scope, 'day');
+      const days: DailySalesRowDto[] = reportPeriods(scope.from, scope.to, 'day').map((p) => ({
+        date: p.key,
+        ...(byDay.get(p.key) ?? ZERO_FIGURES),
+      }));
+      const items = await itemSales(tx, scope);
       return {
-        branchId: query.branchId ?? null,
-        from,
-        to,
+        branchId: scope.branchId,
+        from: scope.from,
+        to: scope.to,
         currencyCode: await this.tenants.currencyCode(tx),
         days,
         totals: totalsOf(days),
-        paymentMix: paymentMix.map((m) => ({
-          methodName: m.method_name,
-          methodType: m.method_type,
-          received: money(m.received),
-          refunded: money(m.refunded),
-          net: subtractMoney(money(m.received), money(m.refunded)),
+        paymentMix: await paymentMix(tx, scope),
+        services: items.map((i) => ({
+          serviceId: i.type === 'SERVICE' ? i.itemId : null,
+          name: i.name,
+          quantity: i.quantity,
+          netSales: i.netSales,
         })),
-        services: services.map((s) => ({
-          serviceId: s.service_id,
-          name: s.name,
-          quantity: s.quantity,
-          netSales: money(s.net),
-        })),
-        staff: staff.map((s) => ({
-          employeeId: s.employee_id,
-          name: s.name,
-          services: s.services,
-          netSales: money(s.net),
-          tips: money(s.tips),
-        })),
+        staff: await staffSales(tx, scope),
       };
     });
   }
-}
 
-/** Normalises a SQL decimal string (or nothing) to 2 decimals. */
-const money = (value: string | undefined | null): string => sumMoney([value ?? '0']);
+  sales(query: PeriodReportQuery): Promise<SalesReportDto> {
+    checkRange(query.from, query.to, MAX_PERIOD_REPORT_DAYS);
+    return this.prisma.withCurrentTenant(async (tx) => {
+      const scope = await resolveScope(tx, this.branches, query);
+      const interval = reportInterval(scope.from, scope.to);
+      const byPeriod = await salesFigures(tx, scope, interval);
+      const trend = reportPeriods(scope.from, scope.to, interval).map((p) => ({
+        period: p.key,
+        ...(byPeriod.get(p.key) ?? ZERO_FIGURES),
+      }));
+      const byBranch = await salesFigures(tx, scope, 'branch');
+      const names = await this.branchNames(tx, [...byBranch.keys()]);
+      return {
+        branchId: scope.branchId,
+        from: scope.from,
+        to: scope.to,
+        currencyCode: await this.tenants.currencyCode(tx),
+        interval,
+        totals: totalsOf(trend),
+        trend,
+        branches: [...byBranch.entries()]
+          .map(([branchId, f]) => ({ branchId, name: names.get(branchId) ?? '', ...f }))
+          .sort((a, b) => Number(b.netSales) - Number(a.netSales) || a.name.localeCompare(b.name)),
+        items: await itemSales(tx, scope),
+        staff: await staffSales(tx, scope),
+        paymentMix: await paymentMix(tx, scope),
+      };
+    });
+  }
 
-function totalsOf(days: readonly SalesFigures[]): SalesFigures {
-  const sum = (pick: (d: SalesFigures) => string) => sumMoney(days.map(pick));
-  return {
-    invoiceCount: days.reduce((n, d) => n + d.invoiceCount, 0),
-    voidCount: days.reduce((n, d) => n + d.voidCount, 0),
-    grossSales: sum((d) => d.grossSales),
-    discounts: sum((d) => d.discounts),
-    netSales: sum((d) => d.netSales),
-    serviceCharge: sum((d) => d.serviceCharge),
-    tax: sum((d) => d.tax),
-    giftVouchersSold: sum((d) => d.giftVouchersSold),
-    invoiced: sum((d) => d.invoiced),
-    refunds: sum((d) => d.refunds),
-    tips: sum((d) => d.tips),
-    collected: sum((d) => d.collected),
-  };
+  profitAndLoss(query: PeriodReportQuery): Promise<ProfitAndLossReportDto> {
+    checkRange(query.from, query.to, MAX_PERIOD_REPORT_DAYS);
+    return this.prisma.withCurrentTenant(async (tx) => {
+      const scope = await resolveScope(tx, this.branches, query);
+      return this.buildProfitAndLoss(tx, scope, reportInterval(scope.from, scope.to));
+    });
+  }
+
+  /** The statement in the caller's transaction (the dashboard uses it too). */
+  async buildProfitAndLoss(
+    tx: Tx,
+    scope: ReportScope,
+    interval: ReportInterval,
+  ): Promise<ProfitAndLossReportDto> {
+    const inputs = await profitAndLossInputs(tx, scope, interval);
+    const periods = reportPeriods(scope.from, scope.to, interval).map((p) => ({
+      period: p.key,
+      from: p.from,
+      to: p.to,
+      ...profitAndLoss(inputs.periods.get(p.key) ?? ZERO_PROFIT_AND_LOSS_INPUTS),
+    }));
+    const memo = [...inputs.memo.values()];
+    const sum = (pick: (m: (typeof memo)[number]) => string) => sumMoney(memo.map(pick));
+    return {
+      branchId: scope.branchId,
+      from: scope.from,
+      to: scope.to,
+      currencyCode: await this.tenants.currencyCode(tx),
+      interval,
+      periods,
+      total: profitAndLoss(sumProfitAndLossInputs(periods)),
+      expensesByCategory: await expensesByCategory(tx, scope),
+      memo: {
+        taxCollected: sum((m) => m.tax),
+        tipsCollected: sum((m) => m.tips),
+        giftVouchersSold: sum((m) => m.vouchers),
+        collected: sum((m) => m.collected),
+      },
+      draftPayrollRuns: inputs.draftPayrollRuns,
+      uncostedMovements: inputs.uncostedMovements,
+    };
+  }
+
+  staffCosts(query: PeriodReportQuery): Promise<StaffCostReportDto> {
+    checkRange(query.from, query.to, MAX_PERIOD_REPORT_DAYS);
+    return this.prisma.withCurrentTenant(async (tx) => {
+      const scope = await resolveScope(tx, this.branches, query);
+      const { rows, runs } = await staffCosts(tx, scope);
+      const sum = (pick: (r: (typeof rows)[number]) => string) => sumMoney(rows.map(pick));
+      return {
+        branchId: scope.branchId,
+        from: scope.from,
+        to: scope.to,
+        currencyCode: await this.tenants.currencyCode(tx),
+        rows,
+        totals: {
+          netSales: sum((r) => r.netSales),
+          commissions: sum((r) => r.commissions),
+          adjustments: sum((r) => r.adjustments),
+          tips: sum((r) => r.tips),
+          salaries: sum((r) => r.salaries),
+          employerContributions: sum((r) => r.employerContributions),
+          totalCost: sum((r) => r.totalCost),
+        },
+        payrollRuns: runs,
+      };
+    });
+  }
+
+  stockValuation(query: StockValuationQuery): Promise<StockValuationReportDto> {
+    return this.prisma.withCurrentTenant(async (tx) => {
+      const asOf = query.asOf ?? (await this.today(tx, query.branchId));
+      const scope = await resolveScope(tx, this.branches, { ...query, from: asOf, to: asOf });
+      return {
+        branchId: scope.branchId,
+        asOf,
+        currencyCode: await this.tenants.currencyCode(tx),
+        ...(await stockValuation(tx, scope, asOf)),
+      };
+    });
+  }
+
+  expenses(query: PeriodReportQuery): Promise<ExpenseReportDto> {
+    checkRange(query.from, query.to, MAX_PERIOD_REPORT_DAYS);
+    return this.prisma.withCurrentTenant(async (tx) => {
+      const scope = await resolveScope(tx, this.branches, query);
+      const interval = reportInterval(scope.from, scope.to);
+      const categories = await expensesByCategory(tx, scope);
+      const breakdown = await expenseBreakdown(tx, scope, interval);
+      return {
+        branchId: scope.branchId,
+        from: scope.from,
+        to: scope.to,
+        currencyCode: await this.tenants.currencyCode(tx),
+        interval,
+        count: categories.reduce((n, c) => n + c.count, 0),
+        total: sumMoney(categories.map((c) => c.amount)),
+        categories,
+        branches: breakdown.branches,
+        trend: reportPeriods(scope.from, scope.to, interval).map((p) => ({
+          period: p.key,
+          amount: breakdown.trend.get(p.key) ?? '0.00',
+        })),
+        paymentMethods: breakdown.paymentMethods,
+      };
+    });
+  }
+
+  clientBenefits(query: PeriodReportQuery): Promise<ClientBenefitsReportDto> {
+    checkRange(query.from, query.to, MAX_PERIOD_REPORT_DAYS);
+    return this.prisma.withCurrentTenant(async (tx) => {
+      const scope = await resolveScope(tx, this.branches, query);
+      return {
+        branchId: scope.branchId,
+        from: scope.from,
+        to: scope.to,
+        currencyCode: await this.tenants.currencyCode(tx),
+        ...(await clientBenefits(tx, scope, await this.today(tx, query.branchId))),
+      };
+    });
+  }
+
+  // --- Exports (BR-F4): the caller's own view of the report, audited ----------------
+
+  async export(
+    name: ReportName,
+    query: (DailySalesQuery | PeriodReportQuery | StockValuationQuery) & { format?: ExportFormat },
+  ): Promise<StreamableFile> {
+    const format = query.format ?? 'csv';
+    const { format: _format, ...filters } = query;
+    let sheets: Sheet[];
+    let fileName: string;
+    const range = (q: { from: string; to: string }) => `${q.from}-${q.to}`;
+    switch (name) {
+      case 'daily-sales':
+        sheets = dailySalesSheets(await this.dailySales(filters as DailySalesQuery));
+        fileName = `daily-sales-${range(filters as DailySalesQuery)}`;
+        break;
+      case 'sales':
+        sheets = salesSheets(await this.sales(filters as PeriodReportQuery));
+        fileName = `sales-${range(filters as PeriodReportQuery)}`;
+        break;
+      case 'profit-and-loss':
+        sheets = profitAndLossSheets(await this.profitAndLoss(filters as PeriodReportQuery));
+        fileName = `profit-and-loss-${range(filters as PeriodReportQuery)}`;
+        break;
+      case 'staff-costs':
+        sheets = staffCostSheets(await this.staffCosts(filters as PeriodReportQuery));
+        fileName = `staff-costs-${range(filters as PeriodReportQuery)}`;
+        break;
+      case 'stock-valuation': {
+        if (
+          !RequestContext.hasPermission('reports.financial.view') &&
+          !RequestContext.hasPermission('inventory.view')
+        ) {
+          throw new ForbiddenException('You do not have permission to do this');
+        }
+        const report = await this.stockValuation(filters as StockValuationQuery);
+        sheets = stockValuationSheets(report);
+        fileName = `stock-valuation-${report.asOf}`;
+        break;
+      }
+      case 'expenses':
+        sheets = expenseReportSheets(await this.expenses(filters as PeriodReportQuery));
+        fileName = `expense-report-${range(filters as PeriodReportQuery)}`;
+        break;
+      case 'client-benefits':
+        sheets = clientBenefitsSheets(await this.clientBenefits(filters as PeriodReportQuery));
+        fileName = `client-benefits-${range(filters as PeriodReportQuery)}`;
+        break;
+    }
+    const result = exportSheets(format, fileName, sheets);
+    await this.prisma.withCurrentTenant((tx) =>
+      this.audit.record(tx, {
+        action: 'report.exported',
+        entityType: 'report',
+        entityId: null,
+        metadata: { report: name, format, rows: result.rows, filters: { ...filters } },
+      }),
+    );
+    return result.file;
+  }
+
+  // --- Internals --------------------------------------------------------------------
+
+  /** Today at the branch (its time zone) or at the business. */
+  async today(tx: Tx, branchId?: string): Promise<string> {
+    const zone = branchId
+      ? (await this.branches.requireAccessible(tx, branchId)).effectiveTimezone
+      : await this.tenants.timezone(tx);
+    return localDate(new Date(), zone);
+  }
+
+  private async branchNames(tx: Tx, ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const rows = await tx.branch.findMany({
+      where: { tenantId: RequestContext.requireTenantId(), id: { in: ids } },
+      select: { id: true, name: true },
+    });
+    return new Map(rows.map((b) => [b.id, b.name]));
+  }
 }

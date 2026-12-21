@@ -653,6 +653,30 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       await move(-1, { type: 'TRANSFER_OUT', transferId: transfer.id });
     });
 
+    // Phase 7 tables: one row of each in business B only (an expense with a receipt).
+    const expenseCategoryB = await owner.expenseCategory.create({ data: { ...b, name: 'B rent' } });
+    const expenseB = await owner.expense.create({
+      data: {
+        ...b,
+        branchId: branchB.id,
+        categoryId: expenseCategoryB.id,
+        expenseDate: new Date(Date.UTC(2030, 0, 1)),
+        description: 'B January rent',
+        amount: '100',
+      },
+    });
+    await owner.expenseAttachment.create({
+      data: {
+        ...b,
+        expenseId: expenseB.id,
+        storageKey: `tenants/${tenantB}/expenses/${expenseB.id}/receipt.pdf`,
+        fileName: 'receipt.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: 10,
+        sha256: '0'.repeat(64),
+      },
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -668,6 +692,10 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 7 rows, children first.
+    await owner.expenseAttachment.deleteMany(both);
+    await owner.expense.deleteMany(both);
+    await owner.expenseCategory.deleteMany(both);
     // Phase 6 rows, children first (the purchase order is still a draft).
     await owner.stockMovement.deleteMany(both);
     await owner.stockBalance.deleteMany(both);
@@ -1367,6 +1395,73 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       const order = await owner.purchaseOrder.findFirstOrThrow({ where: { tenantId: tenantB } });
       await expect(
         owner.purchaseOrder.update({ where: { id: order.id }, data: { status: 'RECEIVED' } }),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('Phase 7 tables', () => {
+    const PHASE_7 = ['expenseCategory', 'expense', 'expenseAttachment'] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_7)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change or delete B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        categories: (await tx.expenseCategory.updateMany({ data: { isActive: false } })).count,
+        expenses: (await tx.expense.updateMany({ data: { description: 'Hijacked' } })).count,
+        attachments: (await tx.expenseAttachment.deleteMany({})).count,
+      }));
+      expect(touched).toEqual({ categories: 0, expenses: 0, attachments: 0 });
+    });
+
+    it('cannot create rows in B, nor file an A expense under a B category', async () => {
+      const categoryB = await owner.expenseCategory.findFirstOrThrow({
+        where: { tenantId: tenantB },
+      });
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.expenseCategory.create({ data: { tenantId: tenantB, name: 'Sneaky' } }),
+        ),
+      ).rejects.toThrow();
+      const branchA = await owner.branch.findFirstOrThrow({ where: { tenantId: tenantA } });
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.expense.create({
+            data: {
+              tenantId: tenantA,
+              branchId: branchA.id,
+              categoryId: categoryB.id,
+              expenseDate: new Date(Date.UTC(2030, 0, 1)),
+              description: 'Cross-tenant',
+              amount: '1',
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('keeps receipts append-only and amounts positive', async () => {
+      await expect(
+        owner.expenseAttachment.updateMany({
+          where: { tenantId: tenantB },
+          data: { fileName: 'other.pdf' },
+        }),
+      ).rejects.toThrow();
+      const expense = await owner.expense.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.expense.update({ where: { id: expense.id }, data: { amount: '0' } }),
       ).rejects.toThrow();
     });
   });

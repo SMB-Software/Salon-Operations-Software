@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { DailySalesReport } from '@/features/reports/components/daily-sales-report';
+import { ReportsHome } from '@/features/reports/components/report-shell';
 
 // Gated by SessionGuard in the group layout: the session lives in browser memory
 // only (docs/08), so this segment never renders during prerendering and can't be
@@ -9,5 +9,5 @@ export const instant = false;
 export const metadata: Metadata = { title: 'Reports' };
 
 export default function Page() {
-  return <DailySalesReport />;
+  return <ReportsHome />;
 }

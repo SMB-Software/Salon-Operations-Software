@@ -61,7 +61,7 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 - **Branch access** = all branches, or the `membership_branches` list ([05-multi-tenancy-design.md](05-multi-tenancy-design.md#branch-level-access)).
 - **Platform roles**: `users.platform_role` (`SUPER_ADMIN`, `PLATFORM_ADMIN`) map to platform permissions in code. They grant access to platform endpoints (`/platform/...`), **not** to tenant data.
 
-### Default role → permission matrix (Phase 1–5 catalog)
+### Default role → permission matrix (Phase 1–7 catalog)
 
 | Permission              | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
 | ----------------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
@@ -121,6 +121,12 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 | purchase-orders.receive |   ✓   |   ✓   |     ✓      |           |            |            |     ✓     |
 | suppliers.view          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |     ✓     |
 | suppliers.manage        |   ✓   |   ✓   |            |           |            |            |     ✓     |
+| **Phase 7**             |       |       |            |           |            |            |           |
+| expenses.view           |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| expenses.manage         |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| reports.financial.view  |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| reports.export          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| data.export             |   ✓   |       |            |           |            |            |           |
 
 Phase 3 keys: `sales.create` checks out and takes payments; `sales.discount` is needed for any discount (the reason is audited); `sales.void` and `sales.refund` are separate so a business can let managers refund but not void; `cash-drawer.manage` opens, moves and closes the drawer; `reports.view` reads the sales reports. Tax rates and payment methods are business settings (`settings.view` / `settings.manage`). The migration grants the new keys to existing system roles, so businesses created before Phase 3 get them too.
 
@@ -130,7 +136,9 @@ Phase 5 keys: `packages.view`, `memberships.view` and `loyalty.view` read the ca
 
 Phase 6 keys: `inventory.view` reads stock levels, low-stock alerts, the movement ledger, adjustments and transfers (at the branches the member can access); `inventory.manage` edits the catalogue (categories, products, prices, recipes) and the negative stock policy; `inventory.adjust` records adjustments and counts and sets a branch's reorder levels; `inventory.transfer` sends, receives and calls back transfers (receiving needs access to the destination, calling back to the source); `purchase-orders.manage` drafts, places, cancels and closes orders; `purchase-orders.receive` books goods received; `suppliers.view` and `suppliers.manage` read and edit suppliers. Selling products needs only `sales.create`: the till reads the retail list with `sales.create` as an alternative to `inventory.view`, and stock is taken by the sale itself. Restocking on a refund is part of `sales.refund`. The migration grants the new keys to existing system roles.
 
-Each later phase adds its module's keys and extends this matrix. Examples still to come: `expenses.manage`, `reports.financial.view`.
+Phase 7 keys: `expenses.view` lists expenses and opens their receipts (at the branches the member can access); `expenses.manage` records, edits and voids expenses, attaches and removes receipts and edits categories; `reports.view` (Phase 3) opens the sales, daily sales and client benefits reports and the dashboard's sales section; `reports.financial.view` opens profit and loss, staff costs and the expense report and the dashboard's profit section (it reveals pay and margins, so branch managers don't hold it by default); the stock value report opens with `reports.financial.view` or `inventory.view`; `reports.export` downloads any report the member can open (and the expense list) as CSV or Excel, each download audited; `data.export` downloads the whole business's data (owner only).
+
+Each later phase adds its module's keys and extends this matrix.
 
 ### Enforcement in the API
 

@@ -1,7 +1,15 @@
 'use client';
 
 import type { PermissionKey } from '@salon/shared';
-import { Building2, History, MapPin, Percent, ShieldCheck, Users } from 'lucide-react';
+import {
+  Building2,
+  DatabaseBackup,
+  History,
+  MapPin,
+  Percent,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -14,6 +22,7 @@ const sections: { href: string; title: string; icon: typeof Users; permission: P
   { href: '/settings/team', title: 'Team', icon: Users, permission: 'users.view' },
   { href: '/settings/roles', title: 'Roles', icon: ShieldCheck, permission: 'roles.view' },
   { href: '/settings/audit-log', title: 'Audit log', icon: History, permission: 'audit-logs.view' },
+  { href: '/settings/data', title: 'Your data', icon: DatabaseBackup, permission: 'data.export' },
 ];
 
 /** Settings sections the user may open (UI convenience; the API enforces access). */

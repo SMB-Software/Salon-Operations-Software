@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSessionStore } from '@/stores/session-store';
 import { jsonResponse, sampleMe } from '@/test/render';
-import { api, ApiError, refreshSession } from './api-client';
+import { api, ApiError, fileNameFrom, refreshSession } from './api-client';
 
 const fetchMock = vi.fn<typeof fetch>();
 const auth = (token: string) => ({ data: { accessToken: token, expiresIn: 900, me: sampleMe } });
@@ -82,5 +82,41 @@ describe('api client', () => {
       }),
     );
     await expect(api.delete('/users/1')).rejects.toMatchObject({ reason: 'LAST_OWNER' });
+  });
+
+  it('uploads FormData without forcing a JSON content type', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, { data: { id: 'e1' } }));
+    const form = new FormData();
+    form.append('file', new Blob(['x'], { type: 'image/png' }), 'bill.png');
+    await expect(api.upload('/expenses/e1/attachments', form)).resolves.toEqual({ id: 'e1' });
+    const init = fetchMock.mock.calls[0]![1]!;
+    expect(init.body).toBe(form);
+    expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+  });
+
+  it('downloads a file with the name the server gave it, refreshing on 401', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { error: { code: 'UNAUTHORIZED', message: 'x' } }))
+      .mockResolvedValueOnce(jsonResponse(200, auth('new')))
+      .mockResolvedValueOnce(
+        new Response('a,b\r\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv',
+            'Content-Disposition':
+              'attachment; filename="sales-_.csv"; filename*=UTF-8\'\'sales-%E0%B6%85.csv',
+          },
+        }),
+      );
+    const file = await api.download('/reports/sales/export', { query: { format: 'csv' } });
+    expect(file.fileName).toBe('sales-\u0d85.csv');
+    expect(await file.blob.text()).toBe('a,b\r\n');
+    expect(String(fetchMock.mock.calls[2]![0])).toContain('format=csv');
+  });
+
+  it('reads Content-Disposition file names', () => {
+    expect(fileNameFrom('attachment; filename="a.csv"', 'x')).toBe('a.csv');
+    expect(fileNameFrom(null, 'x')).toBe('x');
+    expect(fileNameFrom("attachment; filename*=UTF-8''%E0%B6", 'x')).toBe('x');
   });
 });

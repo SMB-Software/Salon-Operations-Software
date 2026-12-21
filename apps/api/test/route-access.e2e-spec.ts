@@ -97,6 +97,8 @@ describe('route access declarations', () => {
         'AuthController.signOut',
         'AuthController.signUp',
         'AuthController.verifyEmail',
+        // Stored files behind a signed, short-lived token (ADR-021).
+        'FilesController.open',
         'HealthController.live',
         'HealthController.ready',
       ].sort(),

@@ -318,9 +318,26 @@ erDiagram
 | orders, receipts, transfers and their lines → branch, supplier, product, order line, batch                       | RESTRICT  | Purchasing and transfer documents are permanent                                       |
 | invoice items → product                                                                                          | RESTRICT  | The sale keeps the product it sold                                                    |
 
+## Phase 7: implemented schema
+
+```mermaid
+erDiagram
+    tenants ||--o{ expense_categories : "groups costs"
+    branches ||--o{ expenses : "spent at"
+    expense_categories ||--o{ expenses : classifies
+    expenses ||--o{ expense_attachments : "receipts"
+```
+
+### Referential actions (Phase 7)
+
+| Relationship                  | On delete | Reason                                                                 |
+| ----------------------------- | --------- | ---------------------------------------------------------------------- |
+| expenses → branch, category   | RESTRICT  | Expenses are voided, never deleted; categories are retired             |
+| expense attachments → expense | RESTRICT  | A receipt is removed explicitly (and only while the expense is active) |
+
 ## Target domain model (later phases, planned)
 
-A planning diagram for the parts not yet implemented (Phases 2–6 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
+A planning diagram for the parts not yet implemented (Phases 2–7 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
 
 ```mermaid
 erDiagram

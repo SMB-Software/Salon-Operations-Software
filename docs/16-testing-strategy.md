@@ -47,6 +47,23 @@ CI runs the same steps against a PostgreSQL 17 service container (it enables the
 
 Test data rules: every test creates its own users and tenants with unique emails and slugs, so suites can run against a database that already holds earlier runs (audit rows can't be deleted). Suites never depend on seed data except the permission catalog. Mock data is never written to a non-test database.
 
+## Phase 7 verification record
+
+Run on the Phase 7 codebase (Windows 10, Node 22, Docker PostgreSQL 17 and Mailpit):
+
+| Check                            | Command                                                                                     | Result                                                                                                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full gate                        | `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`                             | ✅ format, lint, typecheck; shared 123, API 130, web 81 tests                                                                                                                                                             |
+| API e2e with DB                  | `pnpm test:e2e` with the three `TEST_*` variables                                           | ✅ 277 passed: Phase 7 acceptance suite (15), tenant isolation incl. the 3 Phase 7 tables, route access (the signed file route is the one new public route), all earlier suites                                           |
+| Reports reconcile with documents | part of the e2e suite                                                                       | ✅ P&L net sales = daily sales report; product cost = units sold × receipt cost; commissions = staff costs report; expenses = those recorded; stock value = inventory stock values (and nothing before the first receipt) |
+| Schema drift                     | `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code` | ✅ none on `salon_test`                                                                                                                                                                                                   |
+| Built API starts                 | `pnpm build` then `node dist/main.js`                                                       | ✅ starts; 26 expense, report, dashboard and data-export paths in `/api/docs-json`                                                                                                                                        |
+| Web production build             | `pnpm --filter @salon/web build`                                                            | ✅ `/expenses`, `/reports/*` (7 reports), `/settings/data`                                                                                                                                                                |
+
+What the suites prove for Phase 7: expenses need `expenses.view` / `expenses.manage`, keep to the member's branches, refuse future dates, unknown categories and zero amounts, and freeze once void (also in the database); receipts are accepted by content, not name, refused above 5 MB, opened only through a signed link, and kept with a void expense; every report figure in the acceptance suite is checked against the invoices, stock received and sold, commissions and expenses created in the test; a branch manager's reports and dashboard cover their branch only and they cannot open financial reports; CSV and Excel exports contain the report's figures, are audited and need `reports.export`; the dashboard fills only the sections the role may see; the data export is owner-only, audited, and holds this business's rows and receipts and nothing of another business.
+
+The Swagger CLI plugin runs only in the Nest build, not under Vitest, so `node dist/main.js` remains part of the record: it caught response DTO properties with indexed types (`Report['field']`), which need an explicit `@ApiProperty({ type: Object })`.
+
 ## Phase 6 verification record
 
 Run on the Phase 6 codebase (Windows 10, Node 22, Docker PostgreSQL 17 and Mailpit):

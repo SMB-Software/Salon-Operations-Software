@@ -45,50 +45,87 @@ function buildUrl(path: string, query?: ApiRequestOptions['query']): string {
   return url.toString();
 }
 
-async function send<T>(path: string, options: ApiRequestOptions): Promise<ApiSuccessResponse<T>> {
+/** One HTTP call with the access token; network failures become ApiError NETWORK_ERROR. */
+async function rawFetch(path: string, options: ApiRequestOptions): Promise<Response> {
   const { body, query, headers, auth = true, ...init } = options;
   const token = auth ? useSessionStore.getState().accessToken : null;
-  let response: Response;
+  // FormData (file uploads) sets its own multipart Content-Type with the boundary.
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   try {
-    response = await fetch(buildUrl(path, query), {
+    return await fetch(buildUrl(path, query), {
       ...init,
       // The refresh cookie lives on the API origin (Path=/api/v1/auth); browsers
       // only send it to the auth endpoints, and only with credentials included.
       credentials: 'include',
       headers: {
         Accept: 'application/json',
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined && !isForm ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server. Check your connection.');
   }
-
-  if (response.status === 204) return { data: undefined as T };
-
-  const payload: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) {
-    const error = (payload as ApiErrorResponse | undefined)?.error;
-    throw new ApiError(
-      response.status,
-      error?.code ?? 'INTERNAL_ERROR',
-      error?.message ?? `Request failed (${response.status})`,
-      error?.details,
-      error?.requestId ?? response.headers.get(REQUEST_ID_HEADER) ?? undefined,
-    );
-  }
-  return payload as ApiSuccessResponse<T>;
 }
 
-async function request<T>(
-  path: string,
-  options: ApiRequestOptions = {},
-): Promise<ApiSuccessResponse<T>> {
+async function toApiError(response: Response): Promise<ApiError> {
+  const payload: unknown = await response.json().catch(() => undefined);
+  const error = (payload as ApiErrorResponse | undefined)?.error;
+  return new ApiError(
+    response.status,
+    error?.code ?? 'INTERNAL_ERROR',
+    error?.message ?? `Request failed (${response.status})`,
+    error?.details,
+    error?.requestId ?? response.headers.get(REQUEST_ID_HEADER) ?? undefined,
+  );
+}
+
+async function send<T>(path: string, options: ApiRequestOptions): Promise<ApiSuccessResponse<T>> {
+  const response = await rawFetch(path, options);
+  if (response.status === 204) return { data: undefined as T };
+  if (!response.ok) throw await toApiError(response);
+  return (await response.json().catch(() => undefined)) as ApiSuccessResponse<T>;
+}
+
+/** A downloaded file: its bytes and the name the server gave it. */
+export interface DownloadedFile {
+  blob: Blob;
+  fileName: string;
+}
+
+/** The file name from Content-Disposition (RFC 6266: filename* first, then filename). */
+export function fileNameFrom(disposition: string | null, fallback: string): string {
+  if (!disposition) return fallback;
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      // fall through to the ASCII name
+    }
+  }
+  return /filename="([^"]+)"/i.exec(disposition)?.[1] ?? fallback;
+}
+
+async function sendForFile(path: string, options: ApiRequestOptions): Promise<DownloadedFile> {
+  const response = await rawFetch(path, {
+    ...options,
+    headers: { Accept: '*/*', ...options.headers },
+  });
+  if (!response.ok) throw await toApiError(response);
+  const fallback = path.split('/').filter(Boolean).pop() ?? 'download';
+  return {
+    blob: await response.blob(),
+    fileName: fileNameFrom(response.headers.get('Content-Disposition'), fallback),
+  };
+}
+
+/** Runs `work`, refreshing the session once on a 401 and retrying once. */
+async function withRefresh<T>(options: ApiRequestOptions, work: () => Promise<T>): Promise<T> {
   try {
-    return await send<T>(path, options);
+    return await work();
   } catch (error) {
     // An expired access token: refresh once (shared by concurrent requests), retry once.
     const canRefresh =
@@ -97,8 +134,12 @@ async function request<T>(
       error.status === 401 &&
       useSessionStore.getState().accessToken !== null;
     if (!canRefresh || !(await refreshSession())) throw error;
-    return send<T>(path, options);
+    return work();
   }
+}
+
+function request<T>(path: string, options: ApiRequestOptions = {}): Promise<ApiSuccessResponse<T>> {
+  return withRefresh(options, () => send<T>(path, options));
 }
 
 let refreshing: Promise<boolean> | null = null;
@@ -162,4 +203,25 @@ export const api = {
   delete: async (path: string, options?: ApiRequestOptions) => {
     await request<void>(path, { ...options, method: 'DELETE' });
   },
+  /** multipart/form-data upload (receipts): `form` holds the file under its field name. */
+  upload: async <T>(path: string, form: FormData, options?: ApiRequestOptions) =>
+    (await request<T>(path, { ...options, method: 'POST', body: form })).data,
+  /** A file the API streams back (CSV/Excel exports, the data export). */
+  download: (path: string, options: ApiRequestOptions = {}): Promise<DownloadedFile> => {
+    const opts = { ...options, method: 'GET' };
+    return withRefresh(opts, () => sendForFile(path, opts));
+  },
 };
+
+/** Hands a downloaded file to the browser's Save dialog. */
+export function saveFile({ blob, fileName }: DownloadedFile): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Give the browser a moment to start the download before revoking.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

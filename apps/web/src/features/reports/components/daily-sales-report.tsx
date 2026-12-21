@@ -26,6 +26,7 @@ import { useDailySales } from '@/features/sales/api/use-sales';
 import { formatMoney } from '@/lib/format';
 import { useFormatContext } from '@/lib/session';
 import { useSessionStore } from '@/stores/session-store';
+import { ExportButtons, ReportsNav } from './report-shell';
 
 const MAX_DAYS = 31;
 
@@ -63,7 +64,15 @@ export function DailySalesReport() {
       <PageHeader
         title="Daily sales"
         description={`${branchName ?? 'All branches'} · by business day`}
+        actions={
+          <ExportButtons
+            name="daily-sales"
+            params={{ branchId: branchId ?? undefined, from, to }}
+            disabled={invalid || tooLong}
+          />
+        }
       />
+      <ReportsNav />
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1.5">

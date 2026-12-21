@@ -197,3 +197,39 @@ describe('Phase 6 role grants', () => {
     }
   });
 });
+
+describe('Phase 7 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+  const EXPENSES = ['expenses.view', 'expenses.manage', 'reports.export'];
+
+  it('lets administrators, branch managers and accountants record expenses and export reports', () => {
+    for (const role of ['business-admin', 'branch-manager', 'accountant']) {
+      expect(grants(role), role).toEqual(expect.arrayContaining(EXPENSES));
+    }
+  });
+
+  it('shows profit and loss and staff costs only to administrators and accountants', () => {
+    for (const role of ['business-admin', 'accountant']) {
+      expect(grants(role), role).toContain('reports.financial.view');
+    }
+    for (const role of ['branch-manager', 'receptionist', 'beautician', 'inventory-manager']) {
+      expect(grants(role), role).not.toContain('reports.financial.view');
+    }
+  });
+
+  it('keeps expenses away from the front desk, beauticians and stores', () => {
+    for (const role of ['receptionist', 'beautician', 'inventory-manager']) {
+      for (const key of EXPENSES) expect(grants(role), role).not.toContain(key);
+    }
+  });
+
+  it('leaves the full data export to the business owner', () => {
+    for (const role of SYSTEM_TENANT_ROLES) {
+      if (role.permissions === 'ALL') continue;
+      expect(role.permissions, role.key).not.toContain('data.export');
+    }
+  });
+});

@@ -15,13 +15,13 @@ Production and staging never share databases, secrets or storage buckets.
 
 ## Hosting (recommended)
 
-| Component     | Recommendation                                                                   | Why                                                                                          |
-| ------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Web (Next.js) | Vercel, or a Node container on the same platform as the API                      | First-class Next 16 support; static shell on a CDN                                           |
-| API (NestJS)  | Container (Render, Railway, Fly.io, AWS App Runner / ECS) in Singapore           | Long-lived Node process; horizontal scaling                                                  |
-| Database      | Supabase Postgres 17 (Pro plan for daily backups, then the PITR add-on)          | Managed, pooled, regional                                                                    |
-| Files         | Supabase Storage, private buckets (Phase 2+)                                     | Same project, signed URLs from the API                                                       |
-| Domains       | `app.<domain>` (web) and `api.<domain>` (API) on the **same registrable domain** | Required for the `SameSite=Strict` refresh cookie ([08](08-authentication-authorization.md)) |
+| Component     | Recommendation                                                                   | Why                                                                                                                                     |
+| ------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Web (Next.js) | Vercel, or a Node container on the same platform as the API                      | First-class Next 16 support; static shell on a CDN                                                                                      |
+| API (NestJS)  | Container (Render, Railway, Fly.io, AWS App Runner / ECS) in Singapore           | Long-lived Node process; horizontal scaling                                                                                             |
+| Database      | Supabase Postgres 17 (Pro plan for daily backups, then the PITR add-on)          | Managed, pooled, regional                                                                                                               |
+| Files         | Supabase Storage, one private bucket (`STORAGE_DRIVER=supabase`, Phase 7)        | Same project; uploads go through the API, downloads use signed URLs ([ADR-021](20-architecture-decisions.md#adr-021-file-storage-port)) |
+| Domains       | `app.<domain>` (web) and `api.<domain>` (API) on the **same registrable domain** | Required for the `SameSite=Strict` refresh cookie ([08](08-authentication-authorization.md))                                            |
 
 The API Dockerfile is added in Phase 1, together with the first staging deploy.
 
@@ -29,16 +29,22 @@ The API Dockerfile is added in Phase 1, together with the first staging deploy.
 
 API variables (validated at boot by [env.schema.ts](../apps/api/src/config/env.schema.ts); full list with comments in [apps/api/.env.example](../apps/api/.env.example)):
 
-| Variable                 | Production value                                                          |
-| ------------------------ | ------------------------------------------------------------------------- |
-| `NODE_ENV`               | `production` (turns on: Swagger off, JSON logs, RLS role check `enforce`) |
-| `PORT`                   | platform-provided                                                         |
-| `CORS_ORIGINS`           | `https://app.<domain>`                                                    |
-| `TRUST_PROXY`            | `true` behind the platform's load balancer                                |
-| `DATABASE_URL`           | Supavisor **transaction** pooler (6543) as `salon_app.<project-ref>`      |
-| `DATABASE_POOL_MAX`      | ~5–10 per instance (stay under the pooler limit × instances)              |
-| `MIGRATION_DATABASE_URL` | CI/CD only: direct or session-pooler connection as `postgres`             |
-| `LOG_LEVEL`              | `log`                                                                     |
+| Variable                                                               | Production value                                                                                                                     |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`                                                             | `production` (turns on: Swagger off, JSON logs, RLS role check `enforce`)                                                            |
+| `PORT`                                                                 | platform-provided                                                                                                                    |
+| `CORS_ORIGINS`                                                         | `https://app.<domain>`                                                                                                               |
+| `TRUST_PROXY`                                                          | `true` behind the platform's load balancer                                                                                           |
+| `DATABASE_URL`                                                         | Supavisor **transaction** pooler (6543) as `salon_app.<project-ref>`                                                                 |
+| `DATABASE_POOL_MAX`                                                    | ~5–10 per instance (stay under the pooler limit × instances)                                                                         |
+| `MIGRATION_DATABASE_URL`                                               | CI/CD only: direct or session-pooler connection as `postgres`                                                                        |
+| `LOG_LEVEL`                                                            | `log`                                                                                                                                |
+| `STORAGE_DRIVER`                                                       | `supabase` (or `local` with a persistent volume; `memory` is refused)                                                                |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET` | For `supabase`: the project URL, the service-role key (API only, never the browser) and a **private** bucket (default `salon-files`) |
+| `STORAGE_LOCAL_DIR`                                                    | For `local`: a directory on a persistent volume, backed up with the database                                                         |
+| `STORAGE_SIGNING_SECRET`                                               | For `local`: ≥ 32 random characters signing file links (falls back to a key derived from the JWT secret)                             |
+| `STORAGE_LINK_TTL_SECONDS`                                             | File link lifetime, default 300                                                                                                      |
+| `API_PUBLIC_URL`                                                       | `https://api.<domain>` (the base of `local` file links)                                                                              |
 
 Web: `NEXT_PUBLIC_API_URL=https://api.<domain>/api/v1`, `NEXT_PUBLIC_APP_NAME`.
 
@@ -79,4 +85,5 @@ Health probes: liveness `GET /api/v1/health`, readiness `GET /api/v1/health/read
 
 - Supabase daily backups (Pro); enable PITR before onboarding paying tenants.
 - Quarterly restore drill into a scratch project, verified with the isolation test suite.
-- Per-tenant export (Phase 7) supports both tenant offboarding and targeted recovery.
+- Per-tenant export (`GET /data-export`, Phase 7) gives a business its data as CSV files with receipts, for offboarding and targeted recovery. It runs in one request (two-minute transaction timeout, 200 MB of files); very large tenants will need the Phase 8 worker.
+- Uploaded files are not in the database backup: enable versioning or a backup for the storage bucket (or the `STORAGE_LOCAL_DIR` volume).
