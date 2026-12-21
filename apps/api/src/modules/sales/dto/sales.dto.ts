@@ -57,6 +57,7 @@ import {
 } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto.js';
 import { IsLocalDate, IsMoney } from '../../../common/validation/operations.validators.js';
+import { IsPositiveQuantity } from '../../../common/validation/quantity.validators.js';
 import { trim, trimToNull } from '../../../common/validation/transforms.js';
 
 /** A percentage 0–100 with up to 4 decimals, as a string ("18", "2.5"). */
@@ -265,6 +266,12 @@ export class CheckoutItemDto {
   @IsUUID()
   membershipPlanId?: string;
 
+  /** PRODUCT: the retail product sold (till price; taken from the branch's stock). */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  productId?: string;
+
   /** Who performed the service (defaults to the appointment line's person). */
   @ApiPropertyOptional()
   @IsOptional()
@@ -450,6 +457,16 @@ export class RefundItemDto {
   @ApiProperty({ example: '1000.00' })
   @IsPositiveMoney()
   amount: string;
+
+  /**
+   * PRODUCT lines: units the client brought back that go back on the shelf
+   * (at most the units sold, less those put back by earlier refunds). Leave
+   * it out when nothing comes back (e.g. a damaged product).
+   */
+  @ApiPropertyOptional({ example: '1' })
+  @IsOptional()
+  @IsPositiveQuantity()
+  restockQuantity?: string;
 }
 
 export class RefundPaymentDto {

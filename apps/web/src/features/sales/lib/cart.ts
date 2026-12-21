@@ -34,6 +34,8 @@ export interface CartLine {
   /** Package and membership sales: what is sold. */
   packageId?: string;
   membershipPlanId?: string;
+  /** Retail product sales: the product (taken from the branch's stock). */
+  productId?: string;
   /** A service paid with a session of the client's package (priced 0). */
   session?: CartSession | null;
 }
@@ -118,6 +120,14 @@ export function toCheckoutItems(cart: Cart): CheckoutItemInput[] {
         return {
           type: 'MEMBERSHIP',
           membershipPlanId: l.membershipPlanId,
+          ...(discount ? { discount } : {}),
+        };
+      case 'PRODUCT':
+        return {
+          type: 'PRODUCT',
+          productId: l.productId,
+          quantity: l.quantity,
+          employeeId: l.employeeId,
           ...(discount ? { discount } : {}),
         };
       case 'CUSTOM':

@@ -154,3 +154,46 @@ describe('Phase 5 role grants', () => {
     for (const key of [...VIEW, ...MANAGE]) expect(grants('beautician')).not.toContain(key);
   });
 });
+
+describe('Phase 6 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+  const CONTROL = [
+    'inventory.view',
+    'inventory.adjust',
+    'inventory.transfer',
+    'purchase-orders.manage',
+    'purchase-orders.receive',
+    'suppliers.view',
+  ];
+  const SETUP = ['inventory.manage', 'suppliers.manage'];
+
+  it('gives the inventory manager the whole stock area, and nothing of sales', () => {
+    expect(grants('inventory-manager')).toEqual(expect.arrayContaining([...CONTROL, ...SETUP]));
+    for (const key of ['sales.create', 'sales.view', 'customers.view']) {
+      expect(grants('inventory-manager')).not.toContain(key);
+    }
+  });
+
+  it('lets branch managers run stock at their branches, but not change the catalogue', () => {
+    expect(grants('branch-manager')).toEqual(expect.arrayContaining(CONTROL));
+    for (const key of SETUP) expect(grants('branch-manager')).not.toContain(key);
+  });
+
+  it('shows accountants stock and suppliers, read-only', () => {
+    expect(grants('accountant')).toEqual(
+      expect.arrayContaining(['inventory.view', 'suppliers.view']),
+    );
+    for (const key of [...CONTROL.slice(1).filter((k) => k !== 'suppliers.view'), ...SETUP]) {
+      expect(grants('accountant')).not.toContain(key);
+    }
+  });
+
+  it('keeps stock away from the front desk and beauticians (the till sells with sales.create)', () => {
+    for (const role of ['receptionist', 'beautician']) {
+      for (const key of [...CONTROL, ...SETUP]) expect(grants(role), role).not.toContain(key);
+    }
+  });
+});

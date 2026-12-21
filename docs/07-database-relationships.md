@@ -278,9 +278,49 @@ erDiagram
 | usages → package, item, invoice, line, employee; points → client, invoice, payment, credit note | RESTRICT  | Ledgers are permanent (corrections are new rows)          |
 | invoices → customer membership                                                                  | RESTRICT  | The sale keeps the membership that priced it              |
 
-## Target domain model (Phase 6, planned)
+## Phase 6: implemented schema
 
-A planning diagram for the parts not yet implemented (Phases 2–5 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
+Composite `(tenant_id, …)` keys as before. The stock ledger and the documents that wrote it are permanent history, so every relationship is `RESTRICT`: products, suppliers and categories are retired, not deleted.
+
+```mermaid
+erDiagram
+    product_categories |o--o{ products : groups
+    products ||--o{ product_batches : "lots of"
+    services ||--o{ service_recipe_items : uses
+    products ||--o{ service_recipe_items : "used by"
+    branches ||--o{ stock_balances : holds
+    products ||--o{ stock_balances : "held as"
+    branches ||--o{ stock_movements : at
+    products ||--o{ stock_movements : moves
+    product_batches |o--o{ stock_movements : "of batch"
+    goods_receipts |o--o{ stock_movements : "received by"
+    invoice_items |o--o{ stock_movements : "sold or used by"
+    credit_notes |o--o{ stock_movements : "restocked by"
+    stock_adjustments |o--o{ stock_movements : "adjusted by"
+    stock_transfers |o--o{ stock_movements : "moved by"
+    stock_movements |o--o{ stock_movements : "returned by"
+    suppliers ||--o{ purchase_orders : "ordered from"
+    branches ||--o{ purchase_orders : "deliver to"
+    purchase_orders ||--|{ purchase_order_items : lines
+    purchase_orders |o--o{ goods_receipts : "filled by"
+    goods_receipts ||--|{ goods_receipt_items : lines
+    purchase_order_items |o--o{ goods_receipt_items : "delivered as"
+    stock_transfers ||--|{ stock_transfer_items : lines
+    products |o--o{ invoice_items : "sold as"
+```
+
+### Referential actions (Phase 6)
+
+| Relationship                                                                                                     | On delete | Reason                                                                                |
+| ---------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------- |
+| movements → branch, product, batch, receipt, invoice, line, credit note, adjustment, transfer, reversed movement | RESTRICT  | The ledger is permanent (corrections are new movements)                               |
+| products → category; recipe items → service, product                                                             | RESTRICT  | Categories are deleted only when empty; recipe items are replaced as a set by the API |
+| orders, receipts, transfers and their lines → branch, supplier, product, order line, batch                       | RESTRICT  | Purchasing and transfer documents are permanent                                       |
+| invoice items → product                                                                                          | RESTRICT  | The sale keeps the product it sold                                                    |
+
+## Target domain model (later phases, planned)
+
+A planning diagram for the parts not yet implemented (Phases 2–6 above are built). Every entity carries `tenant_id`; most carry `branch_id`.
 
 ```mermaid
 erDiagram

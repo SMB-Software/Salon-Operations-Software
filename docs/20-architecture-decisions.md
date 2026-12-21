@@ -151,3 +151,19 @@ Tips go into the same ledger as kind `TIP`, so payroll pays commission and tips 
 `InvoicesService` resolves lines through the ports (a session line is a service line priced 0 that records who did the work; package and membership lines need a client), passes the member discount rate to the shared pricing engine (services only, after line discounts and before the invoice discount) and stores the membership on the invoice. Loyalty points are a payment method, not a discount, so totals, tax and reports are unchanged by how a sale is paid. The participants activate sold packages and memberships when the invoice is paid, earn points, and reverse sessions, points and sales on voids and credit notes. When a port is missing (a module not loaded) checkout answers 422 `NOT_AVAILABLE` for that kind of line.
 
 **Consequences.** Sessions, points and sold items move in the sale's transaction, with the database ledgers and triggers as a second line of defence. `sales` depends only on its own interfaces. Commission rules see a session line as an ordinary service line priced 0: percent rules earn nothing on it and fixed rules earn their amount, so the business decides whether redemptions pay commission. The same pattern will carry the Phase 6 retail stock-out.
+
+## ADR-019: Inventory at checkout
+
+**Context.** Phase 6 sells retail products at the till and uses up products when services are done (recipes). The acceptance rule is that a branch's stock balance always equals the sum of its stock movements, and the business chooses whether stock may go negative. A sale that took stock but failed, or a void that did not give it back, would break the rule. `sales` must not depend on `inventory`.
+
+**Decision.** `sales` adds an `InventoryCheckoutPort` to `SalesPorts` ([ADR-018](#adr-018-checkout-ports-for-packages-memberships-and-loyalty)): `quoteProducts` prices `PRODUCT` lines from the catalogue (active retail products only), and `stockOut` runs after the invoice lines are written, in the checkout transaction. `inventory` registers it at start-up, and also registers as a settlement participant.
+
+- Stock leaves when the invoice is **issued**, not when it is paid: the goods leave the shop with the client. Retail lines are taken first (`SALE`), then what each service line's recipe uses times the services done (`CONSUMPTION`).
+- The branch's balance rows are locked in product order before anything moves, so concurrent sales of the same products wait for each other instead of overselling or deadlocking.
+- The negative stock policy applies to sales, adjustments and transfers (422 `INSUFFICIENT_STOCK`), and is checked again by the database trigger that sets `balance_after`. **Consumption is never refused**: a service in progress cannot be undone because a count was wrong; the balance goes negative and the next count or receipt corrects it.
+- A void puts back every SALE and CONSUMPTION movement of the invoice not already returned (`SALE_RETURN` / `CONSUMPTION_RETURN`, each pointing at the movement it reverses). A refund puts back only the units the cashier says came back (`restockQuantity` on the credit note line; damaged or used goods are refunded without restocking), latest stock-outs first.
+- Batch-tracked products are taken first expiry first; the ledger records which batch each movement used, so returns go back to the same batch.
+
+When `inventory` is not loaded, `PRODUCT` lines answer 422 `NOT_AVAILABLE` and services sell without taking stock.
+
+**Consequences.** Stock moves in the sale's transaction, with the ledger triggers (append-only movements, balance = Σ movements at commit, negative stock refused unless allowed) as a second line of defence. Checkout does a little more work: a recipe query, one balance lock and one movement per product used. `sales` depends only on its own interfaces; commission rules may target `PRODUCT` lines like any other.

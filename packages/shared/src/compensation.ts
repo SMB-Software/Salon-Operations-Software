@@ -13,8 +13,11 @@ import { divRound, fromCents, toCents } from './pricing.js';
 // Commission rules
 // =============================================================================
 
-/** Invoice lines that earn commission. Gift voucher sales never do (a liability). */
-export const COMMISSION_ITEM_TYPES = ['SERVICE', 'CUSTOM'] as const;
+/**
+ * Invoice lines that earn commission. Gift voucher sales never do (a
+ * liability). PRODUCT (Phase 6): retail products sold from stock.
+ */
+export const COMMISSION_ITEM_TYPES = ['SERVICE', 'CUSTOM', 'PRODUCT'] as const;
 export type CommissionItemType = (typeof COMMISSION_ITEM_TYPES)[number];
 
 /** PERCENT of the line's net amount (optionally tiered), or a FIXED amount per unit. */

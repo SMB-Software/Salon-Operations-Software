@@ -16,7 +16,7 @@ export const INVOICE_INCLUDE = {
       employee: { select: { fullName: true } },
       taxes: { orderBy: { createdAt: 'asc' } },
       giftVoucher: { select: { id: true, code: true } },
-      creditNoteItems: { select: { amount: true } },
+      creditNoteItems: { select: { amount: true, restockQuantity: true } },
       customerPackage: { select: { id: true, name: true } },
       customerMembership: { select: { id: true, planName: true } },
       packageUsages: {
@@ -50,6 +50,8 @@ export type InvoiceSummaryRow = Prisma.InvoiceGetPayload<{
 export type InvoiceRow = Prisma.InvoiceGetPayload<{ include: typeof INVOICE_INCLUDE }>;
 
 const money = (value: Prisma.Decimal): string => value.toFixed(2);
+/** Up to 3 decimals, without trailing zeros ("2", "0.5"). */
+const quantity = (value: Prisma.Decimal): string => value.toFixed(3).replace(/\.?0+$/, '');
 
 function discountOf(type: Discount['type'] | null, value: Prisma.Decimal | null): Discount | null {
   if (!type || !value) return null;
@@ -132,11 +134,12 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
       id: item.id,
       type: item.type,
       serviceId: item.serviceId,
+      productId: item.productId,
       appointmentLineId: item.appointmentLineId,
       employeeId: item.employeeId,
       employeeName: item.employee?.fullName ?? null,
       description: item.description,
-      quantity: item.quantity.toFixed(3).replace(/\.?0+$/, ''),
+      quantity: quantity(item.quantity),
       unitPrice: money(item.unitPrice),
       discount: discountOf(item.discountType, item.discountValue),
       discountAmount: money(item.discountAmount),
@@ -162,6 +165,12 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
         : null,
       refundedAmount: money(
         item.creditNoteItems.reduce((sum, c) => sum.plus(c.amount), new Prisma.Decimal(0)),
+      ),
+      restockedQuantity: quantity(
+        item.creditNoteItems.reduce(
+          (sum, c) => sum.plus(c.restockQuantity ?? 0),
+          new Prisma.Decimal(0),
+        ),
       ),
     })),
     tips: row.tips.map((tip) => ({
@@ -199,6 +208,7 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
         invoiceItemId: i.invoiceItemId,
         description: i.invoiceItem.description,
         amount: money(i.amount),
+        restockQuantity: i.restockQuantity ? quantity(i.restockQuantity) : null,
       })),
       issuedBy: { userId: note.issuedById, name: note.issuedByName },
       issuedAt: note.issuedAt.toISOString(),

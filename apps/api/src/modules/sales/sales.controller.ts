@@ -52,18 +52,10 @@ import {
   VoucherLookupQuery,
 } from './dto/sales.dto.js';
 import { GiftVouchersService } from './gift-vouchers.service.js';
-import { IDEMPOTENCY_HEADER } from './idempotency.service.js';
+import { IDEMPOTENCY_DOC, IDEMPOTENCY_HEADER } from './idempotency.service.js';
 import { InvoiceCorrectionsService } from './invoice-corrections.service.js';
 import { InvoicesService } from './invoices.service.js';
 import { SalesSettingsService } from './sales-settings.service.js';
-
-const IDEMPOTENCY_DOC = {
-  name: 'Idempotency-Key',
-  required: true,
-  description:
-    'Unique per attempt (8–100 of A–Z a–z 0–9 _ . : -). A retry with the same key and body ' +
-    'returns the first result; the same key with another body is 422 IDEMPOTENCY_KEY_REUSED.',
-} as const;
 
 const PAYMENT_RULES =
   'OVERPAYMENT, TENDERED_TOO_LOW, UNKNOWN_PAYMENT_METHOD, DRAWER_CLOSED, VOUCHER_CODE_REQUIRED, ' +

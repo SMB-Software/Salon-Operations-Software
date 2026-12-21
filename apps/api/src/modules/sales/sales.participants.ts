@@ -54,6 +54,9 @@ export interface SettledInvoice extends InvoiceCorrection {
 export interface CreditedInvoice extends InvoiceCorrection {
   creditNoteId: string;
   creditNoteNumber: string;
-  /** The net part of each line credited. */
-  items: { invoiceItemId: string; netAmount: string }[];
+  /**
+   * The net part of each line credited, and the units of a PRODUCT line put
+   * back in stock (null: none come back).
+   */
+  items: { invoiceItemId: string; netAmount: string; restockQuantity: string | null }[];
 }

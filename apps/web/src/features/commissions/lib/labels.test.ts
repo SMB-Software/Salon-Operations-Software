@@ -31,7 +31,8 @@ describe('commission rule labels', () => {
         rule({ service: { id: 's', name: 'Colour' }, employee: { id: 'e', fullName: 'Nimal' } }),
       ),
     ).toBe('Colour · Nimal');
-    expect(ruleTarget(rule({ itemType: 'CUSTOM' }))).toBe('Retail & custom items');
+    expect(ruleTarget(rule({ itemType: 'CUSTOM' }))).toBe('Custom items');
+    expect(ruleTarget(rule({ itemType: 'PRODUCT' }))).toBe('Products');
   });
 
   it('describes rates, fixed amounts and tiers', () => {

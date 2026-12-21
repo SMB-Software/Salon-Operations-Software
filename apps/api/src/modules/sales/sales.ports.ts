@@ -11,7 +11,8 @@ type Tx = TenantTransaction;
  * above sales and register their implementation at start-up, so sales never
  * depends on them (docs/10 boundary rule 6, ADR-018). Their reactions to a
  * sale being paid, voided or refunded go through the settlement participants
- * (sales.participants.ts), like commissions.
+ * (sales.participants.ts), like commissions. Inventory (Phase 6) takes stock
+ * for retail products and services' recipes the same way.
  */
 
 /** A PACKAGE or MEMBERSHIP line just written: the record it sells is created from it. */
@@ -108,12 +109,43 @@ export interface LoyaltyPaymentPort {
   ): Promise<void>;
 }
 
+/** A line of a sale that takes stock: a retail product, or a service with a recipe. */
+export interface StockLine {
+  invoiceItemId: string;
+  type: 'PRODUCT' | 'SERVICE';
+  productId: string | null;
+  serviceId: string | null;
+  /** Units sold, or services done. */
+  quantity: number;
+}
+
+/**
+ * Inventory (Phase 6, ADR-019). Retail products are sold as PRODUCT lines at
+ * their till price, and a sale takes its products, and the products its
+ * services' recipes use, from the branch's stock in the sale's transaction.
+ * Voids and refunds put stock back through the settlement participants.
+ */
+export interface InventoryCheckoutPort {
+  /** Name and till price of active retail products, by id (422 UNKNOWN_PRODUCT otherwise). */
+  quoteProducts(tx: Tx, productIds: readonly string[]): Promise<Map<string, Quote>>;
+  /**
+   * Takes the sale's stock at its branch, after its lines are written. 422
+   * INSUFFICIENT_STOCK when a product is short and the business does not
+   * allow negative stock (services' recipes are always taken).
+   */
+  stockOut(
+    tx: Tx,
+    sale: { invoiceId: string; branchId: string; businessDate: string; lines: StockLine[] },
+  ): Promise<void>;
+}
+
 /** Where the modules above sales plug into checkout. */
 @Injectable()
 export class SalesPorts {
   private packagePort: PackageCheckoutPort | null = null;
   private membershipPort: MembershipCheckoutPort | null = null;
   private loyaltyPort: LoyaltyPaymentPort | null = null;
+  private inventoryPort: InventoryCheckoutPort | null = null;
 
   registerPackages(port: PackageCheckoutPort): void {
     this.packagePort = port;
@@ -125,6 +157,21 @@ export class SalesPorts {
 
   registerLoyalty(port: LoyaltyPaymentPort): void {
     this.loyaltyPort = port;
+  }
+
+  registerInventory(port: InventoryCheckoutPort): void {
+    this.inventoryPort = port;
+  }
+
+  /** Null when inventory is not loaded: sales then take no stock (services still sell). */
+  get inventory(): InventoryCheckoutPort | null {
+    return this.inventoryPort;
+  }
+
+  /** For PRODUCT lines, which need inventory. */
+  products(): InventoryCheckoutPort {
+    if (!this.inventoryPort) throw unavailable('Products');
+    return this.inventoryPort;
   }
 
   get memberships(): MembershipCheckoutPort | null {

@@ -39,6 +39,7 @@ export interface Discount {
  * SERVICE: a service done (a package redemption is a SERVICE line at price 0).
  * GIFT_VOUCHER: sells a voucher (a liability). CUSTOM: typed at the till.
  * PACKAGE, MEMBERSHIP (Phase 5): sell a package of sessions or a membership.
+ * PRODUCT (Phase 6): sells a retail product from the branch's stock.
  */
 export const INVOICE_ITEM_TYPES = [
   'SERVICE',
@@ -46,6 +47,7 @@ export const INVOICE_ITEM_TYPES = [
   'CUSTOM',
   'PACKAGE',
   'MEMBERSHIP',
+  'PRODUCT',
 ] as const;
 export type InvoiceItemType = (typeof INVOICE_ITEM_TYPES)[number];
 

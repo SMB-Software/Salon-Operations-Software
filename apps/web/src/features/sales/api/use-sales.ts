@@ -63,6 +63,8 @@ export interface CheckoutItemInput {
   packageId?: string;
   membershipPlanId?: string;
   customerPackageItemId?: string;
+  /** Phase 6: a retail product sold (taken from the branch's stock). */
+  productId?: string;
 }
 
 export interface PaymentInput {
@@ -260,7 +262,8 @@ export interface RefundInput {
   id: string;
   key: string;
   reason: string;
-  items: { invoiceItemId: string; amount: string }[];
+  /** restockQuantity: units of a product line that came back into stock. */
+  items: { invoiceItemId: string; amount: string; restockQuantity?: string }[];
   payments: { methodId: string; amount: string; reference?: string | null }[];
 }
 

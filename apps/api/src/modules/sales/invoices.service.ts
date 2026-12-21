@@ -50,7 +50,7 @@ import { formatDocumentNumber } from './numbering.js';
 import { PaymentsService, type Till } from './payments.service.js';
 import { INVOICE_EVENTS, type InvoiceEvent } from './sales.events.js';
 import type { CreditedInvoice, InvoiceSettlementParticipant } from './sales.participants.js';
-import { type RedeemableItem, SalesPorts } from './sales.ports.js';
+import { type RedeemableItem, SalesPorts, type StockLine } from './sales.ports.js';
 import { SalesSettingsService } from './sales-settings.service.js';
 
 type Tx = TenantTransaction;
@@ -60,6 +60,8 @@ type SalesBranch = Branch & { effectiveTimezone: string };
 interface ResolvedLine {
   item: CheckoutItemDto;
   serviceId: string | null;
+  /** The retail product sold (PRODUCT lines). */
+  productId: string | null;
   appointmentLineId: string | null;
   employeeId: string | null;
   description: string;
@@ -446,6 +448,9 @@ export class InvoicesService implements OnModuleInit {
         ...(lines.some((l) => l.redemption)
           ? { packageSessions: lines.filter((l) => l.redemption).length }
           : {}),
+        ...(lines.some((l) => l.productId)
+          ? { products: lines.filter((l) => l.productId).length }
+          : {}),
       },
       metadata: discounted
         ? { discountTotal: priced.discountTotal, discountReason: dto.discountReason ?? null }
@@ -479,8 +484,9 @@ export class InvoicesService implements OnModuleInit {
   /**
    * Prices come from the API, never the till: appointment lines keep their
    * quoted price, other services take today's branch price, packages and
-   * memberships their catalogue price, a service paid with a package session
-   * is 0, and only custom items and voucher values are typed in.
+   * memberships their catalogue price, products their till price, a service
+   * paid with a package session is 0, and only custom items and voucher
+   * values are typed in.
    */
   private async resolveLines(
     tx: Tx,
@@ -515,7 +521,7 @@ export class InvoicesService implements OnModuleInit {
 
     return items.map((item, index): ResolvedLine => {
       const quantity = item.quantity ?? 1;
-      const base = { item, appointmentLineId: null, quantity, redemption: null };
+      const base = { item, appointmentLineId: null, productId: null, quantity, redemption: null };
       switch (item.type) {
         case 'SERVICE': {
           const session = item.customerPackageItemId
@@ -584,6 +590,17 @@ export class InvoicesService implements OnModuleInit {
             unitPrice: quote.unitPrice,
           };
         }
+        case 'PRODUCT': {
+          const quote = quotes.get(index)!;
+          return {
+            ...base,
+            serviceId: null,
+            productId: item.productId!,
+            employeeId: item.employeeId ?? null,
+            description: quote.description,
+            unitPrice: quote.unitPrice,
+          };
+        }
         case 'CUSTOM':
           if (!item.description || !item.unitPrice) {
             throw businessRule('ITEM_DETAILS_REQUIRED', 'Give the item a name and a price');
@@ -639,13 +656,23 @@ export class InvoicesService implements OnModuleInit {
     });
   }
 
-  /** Catalogue names and prices of the packages and memberships sold, by line index. */
+  /** Catalogue names and prices of the packages, memberships and products sold, by line index. */
   private async quotes(
     tx: Tx,
     items: readonly CheckoutItemDto[],
   ): Promise<Map<number, { description: string; unitPrice: string }>> {
     const quotes = new Map<number, { description: string; unitPrice: string }>();
+    const products = items.filter((i) => i.type === 'PRODUCT');
+    if (products.some((i) => !i.productId)) {
+      throw businessRule('PRODUCT_REQUIRED', 'Choose the product sold');
+    }
+    const productQuotes = products.length
+      ? await this.ports
+          .products()
+          .quoteProducts(tx, [...new Set(products.map((i) => i.productId!))])
+      : new Map<string, { description: string; unitPrice: string }>();
     for (const [index, item] of items.entries()) {
+      if (item.type === 'PRODUCT') quotes.set(index, productQuotes.get(item.productId!)!);
       if (item.type === 'PACKAGE') {
         if (!item.packageId) throw businessRule('PACKAGE_REQUIRED', 'Choose the package sold');
         quotes.set(index, await this.ports.packages().quotePackage(tx, item.packageId));
@@ -669,6 +696,7 @@ export class InvoicesService implements OnModuleInit {
     customerId: string | null,
     businessDate: string,
   ): Promise<void> {
+    const stock: StockLine[] = [];
     for (const [index, line] of lines.entries()) {
       const figures = priced.lines[index]!;
       const item = await tx.invoiceItem.create({
@@ -678,6 +706,7 @@ export class InvoicesService implements OnModuleInit {
           sortOrder: index,
           type: line.item.type,
           serviceId: line.serviceId,
+          productId: line.productId,
           appointmentLineId: line.appointmentLineId,
           employeeId: line.employeeId,
           description: line.description,
@@ -736,6 +765,24 @@ export class InvoicesService implements OnModuleInit {
           businessDate,
         });
       }
+      if (line.item.type === 'PRODUCT' || line.item.type === 'SERVICE') {
+        stock.push({
+          invoiceItemId: item.id,
+          type: line.item.type,
+          productId: line.productId,
+          serviceId: line.serviceId,
+          quantity: line.quantity,
+        });
+      }
+    }
+    // Products sold and what the services' recipes use leave the branch's stock.
+    if (stock.length && this.ports.inventory) {
+      await this.ports.inventory.stockOut(tx, {
+        invoiceId: invoice.id,
+        branchId: branch.id,
+        businessDate,
+        lines: stock,
+      });
     }
   }
 

@@ -4,6 +4,7 @@ import {
   compareMoney,
   type Invoice,
   isMoney,
+  isPositiveQuantity,
   type PaymentMethod,
   subtractMoney,
   sumMoney,
@@ -191,6 +192,9 @@ export function InvoiceDetail({ id }: { id: string }) {
                     )}
                     {compareMoney(item.refundedAmount, '0') > 0 && (
                       <Badge variant="muted">Refunded {fmt(item.refundedAmount)}</Badge>
+                    )}
+                    {Number(item.restockedQuantity) > 0 && (
+                      <Badge variant="muted">{item.restockedQuantity} back in stock</Badge>
                     )}
                   </div>
                   <p className="shrink-0 tabular-nums">{fmt(item.lineTotal)}</p>
@@ -457,6 +461,8 @@ function RefundDialog({
     (m) => m.type !== 'GIFT_VOUCHER' && m.type !== 'LOYALTY_POINTS',
   );
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  /** Product lines: units back on the shelf (empty: none come back). */
+  const [restock, setRestock] = useState<Record<string, string>>({});
   const [methodId, setMethodId] = useState(
     outMethods.find((m) => m.type === invoice.payments[0]?.methodType)?.id ?? outMethods[0]?.id,
   );
@@ -474,8 +480,19 @@ function RefundDialog({
       compareMoney(x.amount, subtractMoney(x.line.lineTotal, x.line.refundedAmount)) > 0,
   );
   const total = sumMoney(chosen.filter((x) => isMoney(x.amount)).map((x) => x.amount));
+  const restockable = (line: Invoice['items'][number]) =>
+    Number(line.quantity) - Number(line.restockedQuantity);
+  const restockProblems = chosen.filter((x) => {
+    const units = restock[x.line.id]?.trim();
+    if (!units || x.line.type !== 'PRODUCT') return false;
+    return !isPositiveQuantity(units) || Number(units) > restockable(x.line);
+  });
   const valid =
-    chosen.length > 0 && problems.length === 0 && reason.trim().length >= 3 && Boolean(methodId);
+    chosen.length > 0 &&
+    problems.length === 0 &&
+    restockProblems.length === 0 &&
+    reason.trim().length >= 3 &&
+    Boolean(methodId);
 
   return (
     <Dialog open onOpenChange={(open) => !open && !refund.isPending && onClose()}>
@@ -497,7 +514,14 @@ function RefundDialog({
                 id: invoice.id,
                 key,
                 reason: reason.trim(),
-                items: chosen.map((x) => ({ invoiceItemId: x.line.id, amount: x.amount })),
+                items: chosen.map((x) => {
+                  const units = x.line.type === 'PRODUCT' ? restock[x.line.id]?.trim() : '';
+                  return {
+                    invoiceItemId: x.line.id,
+                    amount: x.amount,
+                    ...(units ? { restockQuantity: units } : {}),
+                  };
+                }),
                 payments: [{ methodId, amount: total, reference: reference.trim() || null }],
               },
               {
@@ -538,12 +562,34 @@ function RefundDialog({
                   >
                     All
                   </Button>
+                  {line.type === 'PRODUCT' && amounts[line.id] && restockable(line) > 0 && (
+                    <div className="col-span-3 flex items-center gap-2 pl-2 text-sm">
+                      <label htmlFor={`restock-${line.id}`} className="text-muted-foreground">
+                        Units back in stock (of {restockable(line)})
+                      </label>
+                      <Input
+                        id={`restock-${line.id}`}
+                        inputMode="decimal"
+                        className="w-20"
+                        placeholder="0"
+                        value={restock[line.id] ?? ''}
+                        onChange={(e) =>
+                          setRestock((r) => ({ ...r, [line.id]: e.target.value.trim() }))
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}
             {problems.length > 0 && (
               <p className="text-sm text-destructive">
                 Refund a positive amount, at most what is left on each line.
+              </p>
+            )}
+            {restockProblems.length > 0 && (
+              <p className="text-sm text-destructive">
+                Put back at most the units sold and not yet returned.
               </p>
             )}
           </fieldset>

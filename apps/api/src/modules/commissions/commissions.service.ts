@@ -93,7 +93,7 @@ export class CommissionsService implements OnModuleInit, InvoiceSettlementPartic
 
   async invoicePaid(tx: Tx, invoice: SettledInvoice): Promise<void> {
     const lines = invoice.lines.filter(
-      (l) => l.employeeId && (l.type === 'SERVICE' || l.type === 'CUSTOM'),
+      (l) => l.employeeId && (l.type === 'SERVICE' || l.type === 'CUSTOM' || l.type === 'PRODUCT'),
     );
     const tips = invoice.tips.filter((t) => Number(t.amount) > 0);
     if (!lines.length && !tips.length) return;

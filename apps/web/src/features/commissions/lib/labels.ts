@@ -10,12 +10,14 @@ export const KIND_LABEL: Record<CommissionKind, string> = {
 export function ruleTarget(rule: CommissionRule): string {
   const what =
     rule.itemType === 'CUSTOM'
-      ? 'Retail & custom items'
-      : rule.service
-        ? rule.service.name
-        : rule.category
-          ? `${rule.category.name} (category)`
-          : 'All services';
+      ? 'Custom items'
+      : rule.itemType === 'PRODUCT'
+        ? 'Products'
+        : rule.service
+          ? rule.service.name
+          : rule.category
+            ? `${rule.category.name} (category)`
+            : 'All services';
   return rule.employee ? `${what} · ${rule.employee.fullName}` : what;
 }
 

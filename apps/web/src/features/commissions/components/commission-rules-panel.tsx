@@ -259,7 +259,8 @@ function RuleDialog({ rule, onClose }: { rule: CommissionRule | null; onClose: (
                 onChange={(e) => setItemType(e.target.value as CommissionItemType)}
               >
                 <option value="SERVICE">Services</option>
-                <option value="CUSTOM">Retail &amp; custom items</option>
+                <option value="PRODUCT">Products</option>
+                <option value="CUSTOM">Custom items</option>
               </NativeSelect>
             </FormField>
             {service && (

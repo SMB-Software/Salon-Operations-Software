@@ -157,7 +157,11 @@ export class InvoiceCorrectionsService {
           tx,
           invoice,
           note,
-          parts.map((p) => ({ invoiceItemId: p.invoiceItemId, netAmount: p.netAmount })),
+          parts.map((p) => ({
+            invoiceItemId: p.invoiceItemId,
+            netAmount: p.netAmount,
+            restockQuantity: p.restockQuantity,
+          })),
           branch.effectiveTimezone,
         );
         await this.payments.refund(tx, invoice, note.id, dto.payments, till(branch));
@@ -195,12 +199,13 @@ export class InvoiceCorrectionsService {
   /**
    * The credit note lines: each within what is left of its invoice line,
    * split in the line's proportions. Voucher sales are not refundable (the
-   * voucher would stay spendable).
+   * voucher would stay spendable). Products brought back may go back in stock,
+   * never more units than were sold.
    */
   private async creditParts(tx: Tx, tenantId: string, invoiceId: string, dto: RefundInvoiceDto) {
     const items = await tx.invoiceItem.findMany({
       where: { tenantId, invoiceId, id: { in: dto.items.map((i) => i.invoiceItemId) } },
-      include: { creditNoteItems: { select: { amount: true } } },
+      include: { creditNoteItems: { select: { amount: true, restockQuantity: true } } },
     });
     const byId = new Map(items.map((i) => [i.id, i]));
     return dto.items.map((input) => {
@@ -217,9 +222,27 @@ export class InvoiceCorrectionsService {
           `At most ${left.toFixed(2)} of "${item.description}" can still be refunded`,
         );
       }
+      const restockQuantity = input.restockQuantity ?? null;
+      if (restockQuantity) {
+        if (item.type !== 'PRODUCT') {
+          throw businessRule('RESTOCK_PRODUCTS_ONLY', 'Only products sold can go back in stock');
+        }
+        const restocked = item.creditNoteItems.reduce(
+          (s, c) => s.plus(c.restockQuantity ?? 0),
+          ZERO,
+        );
+        const returnable = item.quantity.minus(restocked);
+        if (new Prisma.Decimal(restockQuantity).greaterThan(returnable)) {
+          throw businessRule(
+            'RESTOCK_TOO_LARGE',
+            `At most ${returnable.toFixed(3).replace(/\.?0+$/, '')} of "${item.description}" can go back in stock`,
+          );
+        }
+      }
       return {
         invoiceItemId: item.id,
         amount: input.amount,
+        restockQuantity,
         ...splitRefund(input.amount, {
           netAmount: item.netAmount.toFixed(2),
           serviceChargeAmount: item.serviceChargeAmount.toFixed(2),

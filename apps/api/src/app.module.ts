@@ -17,6 +17,7 @@ import { CommissionsModule } from './modules/commissions/commissions.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
 import { EmployeesModule } from './modules/employees/employees.module.js';
 import { HealthModule } from './modules/health/health.module.js';
+import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { MembershipsModule } from './modules/memberships/memberships.module.js';
@@ -26,6 +27,7 @@ import { PlatformModule } from './modules/platform/platform.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { SalesModule } from './modules/sales/sales.module.js';
 import { ServicesModule } from './modules/services/services.module.js';
+import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 
@@ -71,6 +73,9 @@ import { UsersModule } from './modules/users/users.module.js';
     PackagesModule,
     MembershipsModule,
     LoyaltyModule,
+    // Phase 6: inventory and suppliers
+    SuppliersModule,
+    InventoryModule,
     HealthModule,
   ],
   providers: [

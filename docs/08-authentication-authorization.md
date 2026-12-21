@@ -63,55 +63,64 @@ users.platform_role ──> PLATFORM_ROLE_PERMISSIONS (code)
 
 ### Default role → permission matrix (Phase 1–5 catalog)
 
-| Permission            | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
-| --------------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
-| dashboard.view        |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
-| branches.view         |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |     ✓     |
-| branches.manage       |   ✓   |   ✓   |            |           |            |            |           |
-| users.view            |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| users.manage          |   ✓   |   ✓   |            |           |            |            |           |
-| roles.view            |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| roles.manage          |   ✓   |       |            |           |            |            |           |
-| settings.view         |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
-| settings.manage       |   ✓   |   ✓   |            |           |            |            |           |
-| audit-logs.view       |   ✓   |   ✓   |            |           |            |     ✓      |           |
-| **Phase 2**           |       |       |            |           |            |            |           |
-| customers.view        |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| customers.manage      |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| customers.merge       |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| employees.view        |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| employees.manage      |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| attendance.record     |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| services.view         |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
-| services.manage       |   ✓   |   ✓   |            |           |            |            |           |
-| appointments.view     |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| appointments.view-own |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |            |           |
-| appointments.create   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| appointments.update   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| appointments.cancel   |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| **Phase 3**           |       |       |            |           |            |            |           |
-| sales.view            |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| sales.create          |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| sales.discount        |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| sales.void            |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| sales.refund          |   ✓   |   ✓   |     ✓      |           |            |            |           |
-| cash-drawer.manage    |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
-| reports.view          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
-| **Phase 4**           |       |       |            |           |            |            |           |
-| commissions.view      |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
-| commissions.view-own  |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
-| commissions.manage    |   ✓   |   ✓   |            |           |            |            |           |
-| payroll.view          |   ✓   |   ✓   |            |           |            |     ✓      |           |
-| payroll.view-own      |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
-| payroll.manage        |   ✓   |   ✓   |            |           |            |     ✓      |           |
-| payroll.approve       |   ✓   |       |            |           |            |            |           |
-| **Phase 5**           |       |       |            |           |            |            |           |
-| packages.view         |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| packages.manage       |   ✓   |   ✓   |            |           |            |            |           |
-| memberships.view      |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| memberships.manage    |   ✓   |   ✓   |            |           |            |            |           |
-| loyalty.view          |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
-| loyalty.manage        |   ✓   |   ✓   |            |           |            |            |           |
+| Permission              | Owner | Admin | Branch Mgr | Reception | Beautician | Accountant | Inventory |
+| ----------------------- | :---: | :---: | :--------: | :-------: | :--------: | :--------: | :-------: |
+| dashboard.view          |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| branches.view           |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |     ✓     |
+| branches.manage         |   ✓   |   ✓   |            |           |            |            |           |
+| users.view              |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| users.manage            |   ✓   |   ✓   |            |           |            |            |           |
+| roles.view              |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| roles.manage            |   ✓   |       |            |           |            |            |           |
+| settings.view           |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| settings.manage         |   ✓   |   ✓   |            |           |            |            |           |
+| audit-logs.view         |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| **Phase 2**             |       |       |            |           |            |            |           |
+| customers.view          |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| customers.manage        |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| customers.merge         |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| employees.view          |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| employees.manage        |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| attendance.record       |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| services.view           |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| services.manage         |   ✓   |   ✓   |            |           |            |            |           |
+| appointments.view       |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| appointments.view-own   |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |            |           |
+| appointments.create     |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| appointments.update     |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| appointments.cancel     |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| **Phase 3**             |       |       |            |           |            |            |           |
+| sales.view              |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| sales.create            |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| sales.discount          |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| sales.void              |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| sales.refund            |   ✓   |   ✓   |     ✓      |           |            |            |           |
+| cash-drawer.manage      |   ✓   |   ✓   |     ✓      |     ✓     |            |            |           |
+| reports.view            |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| **Phase 4**             |       |       |            |           |            |            |           |
+| commissions.view        |   ✓   |   ✓   |     ✓      |           |            |     ✓      |           |
+| commissions.view-own    |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| commissions.manage      |   ✓   |   ✓   |            |           |            |            |           |
+| payroll.view            |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| payroll.view-own        |   ✓   |   ✓   |     ✓      |     ✓     |     ✓      |     ✓      |     ✓     |
+| payroll.manage          |   ✓   |   ✓   |            |           |            |     ✓      |           |
+| payroll.approve         |   ✓   |       |            |           |            |            |           |
+| **Phase 5**             |       |       |            |           |            |            |           |
+| packages.view           |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| packages.manage         |   ✓   |   ✓   |            |           |            |            |           |
+| memberships.view        |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| memberships.manage      |   ✓   |   ✓   |            |           |            |            |           |
+| loyalty.view            |   ✓   |   ✓   |     ✓      |     ✓     |            |     ✓      |           |
+| loyalty.manage          |   ✓   |   ✓   |            |           |            |            |           |
+| **Phase 6**             |       |       |            |           |            |            |           |
+| inventory.view          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |     ✓     |
+| inventory.manage        |   ✓   |   ✓   |            |           |            |            |     ✓     |
+| inventory.adjust        |   ✓   |   ✓   |     ✓      |           |            |            |     ✓     |
+| inventory.transfer      |   ✓   |   ✓   |     ✓      |           |            |            |     ✓     |
+| purchase-orders.manage  |   ✓   |   ✓   |     ✓      |           |            |            |     ✓     |
+| purchase-orders.receive |   ✓   |   ✓   |     ✓      |           |            |            |     ✓     |
+| suppliers.view          |   ✓   |   ✓   |     ✓      |           |            |     ✓      |     ✓     |
+| suppliers.manage        |   ✓   |   ✓   |            |           |            |            |     ✓     |
 
 Phase 3 keys: `sales.create` checks out and takes payments; `sales.discount` is needed for any discount (the reason is audited); `sales.void` and `sales.refund` are separate so a business can let managers refund but not void; `cash-drawer.manage` opens, moves and closes the drawer; `reports.view` reads the sales reports. Tax rates and payment methods are business settings (`settings.view` / `settings.manage`). The migration grants the new keys to existing system roles, so businesses created before Phase 3 get them too.
 
@@ -119,7 +128,9 @@ Phase 4 keys: `commissions.view` reads everyone's statements and the monthly sum
 
 Phase 5 keys: `packages.view`, `memberships.view` and `loyalty.view` read the catalogue, plans and programme and clients' packages, memberships and points; the matching `.manage` keys edit the catalogue, plans and programme, change a package's expiry, cancel a package or membership and adjust points. Selling and using them needs only `sales.create`: the till reads the active catalogue, the chosen client's usable packages and current memberships, the programme and the client's points with `sales.create` as an alternative to the `.view` key (`@RequireAnyPermission`). Discounts on a package session are refused (`REDEMPTION_NOT_DISCOUNTABLE`); a member discount needs no `sales.discount`, as it comes from the membership. The migration grants the new keys to existing system roles.
 
-Each later phase adds its module's keys and extends this matrix. Examples still to come: `inventory.manage`, `reports.financial.view`.
+Phase 6 keys: `inventory.view` reads stock levels, low-stock alerts, the movement ledger, adjustments and transfers (at the branches the member can access); `inventory.manage` edits the catalogue (categories, products, prices, recipes) and the negative stock policy; `inventory.adjust` records adjustments and counts and sets a branch's reorder levels; `inventory.transfer` sends, receives and calls back transfers (receiving needs access to the destination, calling back to the source); `purchase-orders.manage` drafts, places, cancels and closes orders; `purchase-orders.receive` books goods received; `suppliers.view` and `suppliers.manage` read and edit suppliers. Selling products needs only `sales.create`: the till reads the retail list with `sales.create` as an alternative to `inventory.view`, and stock is taken by the sale itself. Restocking on a refund is part of `sales.refund`. The migration grants the new keys to existing system roles.
+
+Each later phase adds its module's keys and extends this matrix. Examples still to come: `expenses.manage`, `reports.financial.view`.
 
 ### Enforcement in the API
 

@@ -22,6 +22,7 @@ import {
   Plus,
   Printer,
   Search,
+  ShoppingBag,
   ShoppingCart,
   Trash2,
   X,
@@ -44,6 +45,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppointment } from '@/features/appointments/api/use-appointments';
 import { useCustomers } from '@/features/customers/api/use-customers';
 import { useEmployees } from '@/features/employees/api/use-employees';
+import { useRetailProducts } from '@/features/inventory/api/use-inventory';
 import { useBookableServices } from '@/features/services/api/use-services';
 import { ApiError } from '@/lib/api-client';
 import { formatDateTime, formatMoney } from '@/lib/format';
@@ -483,6 +485,7 @@ function ItemPicker({
           )}
         </TabsTrigger>
         <TabsTrigger value="services">Services</TabsTrigger>
+        <TabsTrigger value="products">Products</TabsTrigger>
         <TabsTrigger value="packages">Packages</TabsTrigger>
         <TabsTrigger value="other">Other</TabsTrigger>
       </TabsList>
@@ -577,6 +580,10 @@ function ItemPicker({
         )}
       </TabsContent>
 
+      <TabsContent value="products" className="space-y-3">
+        <ProductsForSale branchId={branchId} onAdd={onAdd} />
+      </TabsContent>
+
       <TabsContent value="packages">
         <BenefitsForSale clientChosen={clientChosen} onAdd={onAdd} />
       </TabsContent>
@@ -586,6 +593,93 @@ function ItemPicker({
         <VoucherSaleForm onAdd={onAdd} />
       </TabsContent>
     </Tabs>
+  );
+}
+
+/** Retail products with what the branch holds (Phase 6). */
+function ProductsForSale({
+  branchId,
+  onAdd,
+}: {
+  branchId: string;
+  onAdd: (line: Omit<Cart['lines'][number], 'key'>) => void;
+}) {
+  const ctx = useFormatContext();
+  const products = useRetailProducts(branchId);
+  const [search, setSearch] = useState('');
+  const q = useDeferredValue(search.trim().toLowerCase());
+  const shown =
+    products.data?.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.sku?.toLowerCase().includes(q) ||
+        (q.length > 0 && p.barcode === q),
+    ) ?? [];
+
+  return (
+    <>
+      <div className="relative">
+        <Search
+          className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+        <Input
+          aria-label="Search products"
+          placeholder="Search by name, code or barcode"
+          className="pl-9"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      {products.isError ? (
+        <QueryError error={products.error} onRetry={() => void products.refetch()} />
+      ) : !products.data ? (
+        <Skeleton className="h-40 w-full" />
+      ) : products.data.length === 0 ? (
+        <EmptyState
+          icon={ShoppingBag}
+          title="No products for sale"
+          description="Retail products added under Inventory appear here."
+        />
+      ) : shown.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">No products found.</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+          {shown.map((product) => {
+            const out = Number(product.onHand) <= 0;
+            return (
+              <li key={product.id}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAdd({
+                      type: 'PRODUCT',
+                      description: product.name,
+                      unitPrice: product.retailPrice,
+                      quantity: 1,
+                      productId: product.id,
+                      employeeId: null,
+                      discount: null,
+                    })
+                  }
+                  className="flex min-h-20 w-full flex-col justify-between gap-1 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent"
+                >
+                  <span className="text-sm font-medium">{product.name}</span>
+                  <span className="flex items-center justify-between gap-2 text-sm text-muted-foreground tabular-nums">
+                    {formatMoney(product.retailPrice, ctx)}
+                    {out ? (
+                      <Badge variant="warning">Out of stock</Badge>
+                    ) : (
+                      <span className="text-xs">{product.onHand} left</span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -815,7 +909,7 @@ function CartLines({
     <ul className="divide-y rounded-lg border" aria-label="Items">
       {cart.lines.map((line, index) => {
         const fromAppointment = Boolean(line.appointmentLineId);
-        const worked = line.type === 'SERVICE' || line.type === 'CUSTOM';
+        const worked = line.type === 'SERVICE' || line.type === 'CUSTOM' || line.type === 'PRODUCT';
         const member = pricing?.lines[index]?.memberDiscountAmount ?? '0.00';
         return (
           <li key={line.key} className="space-y-2 p-3">

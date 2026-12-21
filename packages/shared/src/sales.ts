@@ -87,6 +87,8 @@ export interface InvoiceItem {
   id: string;
   type: InvoiceItemType;
   serviceId: string | null;
+  /** The retail product sold (PRODUCT lines, Phase 6). */
+  productId: string | null;
   appointmentLineId: string | null;
   employeeId: string | null;
   employeeName: string | null;
@@ -114,6 +116,8 @@ export interface InvoiceItem {
   packageRedemption: { customerPackageId: string; packageName: string } | null;
   /** Credited so far by refunds. */
   refundedAmount: string;
+  /** Put back on the shelf so far by refunds (PRODUCT lines; "0" otherwise). */
+  restockedQuantity: string;
 }
 
 export interface InvoiceTip {
@@ -151,6 +155,8 @@ export interface CreditNoteItem {
   invoiceItemId: string;
   description: string;
   amount: string;
+  /** Units put back in stock with this refund (PRODUCT lines), or null. */
+  restockQuantity: string | null;
 }
 
 export interface CreditNote {

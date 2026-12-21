@@ -83,6 +83,25 @@ const CLIENT_BENEFITS = [
   'loyalty.view',
 ] as const satisfies readonly PermissionKey[];
 
+/**
+ * Phase 6: stock at a branch. Managers count and write off stock, move it
+ * between branches, order from suppliers and take deliveries in.
+ */
+const STOCK_CONTROL = [
+  'inventory.view',
+  'inventory.adjust',
+  'inventory.transfer',
+  'purchase-orders.manage',
+  'purchase-orders.receive',
+  'suppliers.view',
+] as const satisfies readonly PermissionKey[];
+
+/** Phase 6: the catalogue, recipes, stock policy and suppliers themselves. */
+const STOCK_SETUP = [
+  'inventory.manage',
+  'suppliers.manage',
+] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -121,6 +140,8 @@ export const SYSTEM_TENANT_ROLES = [
       'packages.manage',
       'memberships.manage',
       'loyalty.manage',
+      ...STOCK_CONTROL,
+      ...STOCK_SETUP,
     ],
     allBranchesByDefault: true,
   },
@@ -142,6 +163,7 @@ export const SYSTEM_TENANT_ROLES = [
       'commissions.view',
       ...OWN_PAY,
       ...CLIENT_BENEFITS,
+      ...STOCK_CONTROL,
     ],
     allBranchesByDefault: false,
   },
@@ -187,6 +209,9 @@ export const SYSTEM_TENANT_ROLES = [
       'payroll.manage',
       ...OWN_PAY,
       ...CLIENT_BENEFITS,
+      // Phase 6: stock on hand and its value, and who it is bought from.
+      'inventory.view',
+      'suppliers.view',
     ],
     allBranchesByDefault: true,
   },
@@ -194,7 +219,14 @@ export const SYSTEM_TENANT_ROLES = [
     key: 'inventory-manager',
     name: 'Inventory Manager',
     description: 'Products, stock and suppliers.',
-    permissions: ['dashboard.view', 'branches.view', 'services.view', ...OWN_PAY],
+    permissions: [
+      'dashboard.view',
+      'branches.view',
+      'services.view',
+      ...OWN_PAY,
+      ...STOCK_CONTROL,
+      ...STOCK_SETUP,
+    ],
     allBranchesByDefault: false,
   },
 ] as const satisfies readonly SystemRoleDefinition[];

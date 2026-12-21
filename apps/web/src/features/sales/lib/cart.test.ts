@@ -96,6 +96,27 @@ describe('cart', () => {
     ]);
   });
 
+  it('sends retail products by product id with their quantity (never a price)', () => {
+    const items = toCheckoutItems({
+      ...EMPTY_CART,
+      lines: [
+        {
+          key: 'p1',
+          type: 'PRODUCT',
+          description: 'Shampoo 250ml',
+          unitPrice: '2400.00',
+          quantity: 2,
+          productId: 'prod-1',
+          employeeId: null,
+          discount: null,
+        },
+      ],
+    });
+    expect(items).toEqual([
+      { type: 'PRODUCT', productId: 'prod-1', quantity: 2, employeeId: null },
+    ]);
+  });
+
   it('sends appointment lines by line id and catalogue lines by service id (never a price)', () => {
     const items = toCheckoutItems({
       ...EMPTY_CART,

@@ -544,6 +544,115 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       });
     });
 
+    // Phase 6 tables: one row of each in business B only (stock received,
+    // adjusted and sent to a second branch; balances checked at commit).
+    const branchB2 = await owner.branch.create({ data: { ...b, name: 'B second', code: 'B2' } });
+    await owner.inventorySetting.create({ data: { ...b, allowNegativeStock: false } });
+    const productCategoryB = await owner.productCategory.create({ data: { ...b, name: 'B hair' } });
+    const productB = await owner.product.create({
+      data: {
+        ...b,
+        categoryId: productCategoryB.id,
+        name: 'B shampoo',
+        isConsumable: true,
+        retailPrice: '20',
+        trackBatches: true,
+      },
+    });
+    const batchB = await owner.productBatch.create({
+      data: { ...b, productId: productB.id, batchNumber: 'B-LOT-1' },
+    });
+    await owner.serviceRecipeItem.create({
+      data: { ...b, serviceId: serviceB.id, productId: productB.id, quantity: '1' },
+    });
+    const supplierB = await owner.supplier.create({ data: { ...b, name: 'B supplies' } });
+    const orderB = await owner.purchaseOrder.create({
+      data: {
+        ...b,
+        branchId: branchB.id,
+        supplierId: supplierB.id,
+        sequenceNumber: 1,
+        number: 'PO-B1-000001',
+        total: '100',
+      },
+    });
+    await owner.purchaseOrderItem.create({
+      data: {
+        ...b,
+        purchaseOrderId: orderB.id,
+        productId: productB.id,
+        quantity: '10',
+        unitCost: '10',
+        lineTotal: '100',
+      },
+    });
+    await owner.$transaction(async (tx) => {
+      const stock = { tenantId: tenantB, branchId: branchB.id, productId: productB.id };
+      const move = async (quantity: number, data: object) => {
+        await tx.stockBalance.upsert({
+          where: { tenantId_branchId_productId: stock },
+          create: { ...stock, quantity },
+          update: { quantity: { increment: quantity } },
+        });
+        await tx.stockMovement.create({
+          data: { ...stock, batchId: batchB.id, quantity, businessDate, ...data } as never,
+        });
+      };
+      const receipt = await tx.goodsReceipt.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          sequenceNumber: 1,
+          number: 'GRN-B1-000001',
+          supplierId: supplierB.id,
+          receivedOn: businessDate,
+          total: '50',
+        },
+      });
+      await tx.goodsReceiptItem.create({
+        data: {
+          ...b,
+          goodsReceiptId: receipt.id,
+          productId: productB.id,
+          batchId: batchB.id,
+          quantity: '5',
+          unitCost: '10',
+          lineTotal: '50',
+        },
+      });
+      await move(5, { type: 'RECEIPT', goodsReceiptId: receipt.id, unitCost: '10' });
+      const adjustment = await tx.stockAdjustment.create({
+        data: {
+          ...b,
+          branchId: branchB.id,
+          sequenceNumber: 1,
+          number: 'ADJ-B1-000001',
+          reason: 'DAMAGED',
+          businessDate,
+        },
+      });
+      await move(-1, { type: 'ADJUSTMENT', adjustmentId: adjustment.id });
+      const transfer = await tx.stockTransfer.create({
+        data: {
+          ...b,
+          fromBranchId: branchB.id,
+          toBranchId: branchB2.id,
+          sequenceNumber: 1,
+          number: 'TRF-B1-000001',
+        },
+      });
+      await tx.stockTransferItem.create({
+        data: {
+          ...b,
+          transferId: transfer.id,
+          productId: productB.id,
+          batchId: batchB.id,
+          quantity: '1',
+        },
+      });
+      await move(-1, { type: 'TRANSFER_OUT', transferId: transfer.id });
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -559,6 +668,22 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 6 rows, children first (the purchase order is still a draft).
+    await owner.stockMovement.deleteMany(both);
+    await owner.stockBalance.deleteMany(both);
+    await owner.goodsReceiptItem.deleteMany(both);
+    await owner.goodsReceipt.deleteMany(both);
+    await owner.purchaseOrderItem.deleteMany(both);
+    await owner.purchaseOrder.deleteMany(both);
+    await owner.stockTransferItem.deleteMany(both);
+    await owner.stockTransfer.deleteMany(both);
+    await owner.stockAdjustment.deleteMany(both);
+    await owner.serviceRecipeItem.deleteMany(both);
+    await owner.productBatch.deleteMany(both);
+    await owner.product.deleteMany(both);
+    await owner.productCategory.deleteMany(both);
+    await owner.supplier.deleteMany(both);
+    await owner.inventorySetting.deleteMany(both);
     // Phase 5 rows, children first.
     await owner.loyaltyTransaction.deleteMany(both);
     await owner.loyaltyProgram.deleteMany(both);
@@ -1099,6 +1224,149 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
             businessDate: new Date(Date.UTC(2030, 0, 7)),
           },
         }),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('Phase 6 tables', () => {
+    const PHASE_6 = [
+      'productCategory',
+      'product',
+      'productBatch',
+      'inventorySetting',
+      'serviceRecipeItem',
+      'stockBalance',
+      'stockMovement',
+      'supplier',
+      'purchaseOrder',
+      'purchaseOrderItem',
+      'goodsReceipt',
+      'goodsReceiptItem',
+      'stockAdjustment',
+      'stockTransfer',
+      'stockTransferItem',
+    ] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_6)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        products: (await tx.product.updateMany({ data: { isActive: false } })).count,
+        suppliers: (await tx.supplier.updateMany({ data: { isActive: false } })).count,
+        balances: (await tx.stockBalance.updateMany({ data: { reorderLevel: '1' } })).count,
+        settings: (await tx.inventorySetting.updateMany({ data: { allowNegativeStock: true } }))
+          .count,
+      }));
+      expect(touched).toEqual({ products: 0, suppliers: 0, balances: 0, settings: 0 });
+    });
+
+    it('cannot create rows in B, nor link A rows to B rows', async () => {
+      const productB = await owner.product.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.productCategory.create({ data: { tenantId: tenantB, name: 'Sneaky' } }),
+        ),
+      ).rejects.toThrow();
+      const serviceA = await app.withTenant(tenantA, (tx) =>
+        tx.service.create({
+          data: { tenantId: tenantA, name: 'A cut', durationMinutes: 30, price: '10' },
+        }),
+      );
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.serviceRecipeItem.create({
+            data: {
+              tenantId: tenantA,
+              serviceId: serviceA.id,
+              productId: productB.id,
+              quantity: '1',
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('keeps the stock ledger append-only and every balance equal to its movements', async () => {
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.stockMovement.deleteMany({})),
+      ).rejects.toThrow();
+      await expect(
+        owner.stockMovement.updateMany({ where: { tenantId: tenantB }, data: { quantity: 9 } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.stockBalance.updateMany({
+          where: { tenantId: tenantB },
+          data: { quantity: { increment: 1 } },
+        }),
+      ).rejects.toThrow();
+      const balance = await owner.stockBalance.findFirstOrThrow({ where: { tenantId: tenantB } });
+      expect(balance.quantity.toString()).toBe('3');
+      const last = await owner.stockMovement.findFirstOrThrow({
+        where: { tenantId: tenantB },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+      expect(last.balanceAfter.toString()).toBe('3');
+    });
+
+    it('refuses a stock-out below zero unless the business allows negative stock', async () => {
+      const balance = await owner.stockBalance.findFirstOrThrow({ where: { tenantId: tenantB } });
+      const adjustment = await owner.stockAdjustment.findFirstOrThrow({
+        where: { tenantId: tenantB },
+      });
+      await expect(
+        owner.$transaction(async (tx) => {
+          await tx.stockBalance.update({
+            where: {
+              tenantId_branchId_productId: {
+                tenantId: tenantB,
+                branchId: balance.branchId,
+                productId: balance.productId,
+              },
+            },
+            data: { quantity: { decrement: 10 } },
+          });
+          await tx.stockMovement.create({
+            data: {
+              tenantId: tenantB,
+              branchId: balance.branchId,
+              productId: balance.productId,
+              type: 'ADJUSTMENT',
+              quantity: -10,
+              adjustmentId: adjustment.id,
+              businessDate: new Date(Date.UTC(2030, 0, 7)),
+            },
+          });
+        }),
+      ).rejects.toThrow();
+    });
+
+    it('keeps a placed purchase order’s lines and a transfer’s contents fixed', async () => {
+      const transfer = await owner.stockTransfer.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.stockTransfer.update({ where: { id: transfer.id }, data: { notes: 'changed' } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.stockTransferItem.updateMany({
+          where: { tenantId: tenantB },
+          data: { quantity: 5 },
+        }),
+      ).rejects.toThrow();
+      const order = await owner.purchaseOrder.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.purchaseOrder.update({ where: { id: order.id }, data: { status: 'RECEIVED' } }),
       ).rejects.toThrow();
     });
   });

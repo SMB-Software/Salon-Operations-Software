@@ -191,10 +191,10 @@ export class CommissionRulesService {
     if (fields.serviceId && fields.categoryId) {
       throw businessRule('ONE_TARGET', 'A rule can target a service or a category, not both');
     }
-    if (fields.itemType === 'CUSTOM' && (fields.serviceId || fields.categoryId)) {
+    if (fields.itemType !== 'SERVICE' && (fields.serviceId || fields.categoryId)) {
       throw businessRule(
         'TARGET_NOT_FOR_CUSTOM',
-        'Rules for custom items cannot target a service or a category',
+        'Rules for custom items and products cannot target a service or a category',
       );
     }
     if (fields.calcType === 'PERCENT') {

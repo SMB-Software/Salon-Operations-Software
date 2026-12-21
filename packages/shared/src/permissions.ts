@@ -196,6 +196,42 @@ export const PERMISSION_CATALOG = [
     scope: 'TENANT',
     description: "Set up the loyalty programme and adjust clients' points by hand",
   },
+
+  // Tenant scope — Phase 6 inventory and suppliers.
+  {
+    key: 'inventory.view',
+    scope: 'TENANT',
+    description:
+      'View products, stock levels and movements, purchase orders, receipts and transfers',
+  },
+  {
+    key: 'inventory.manage',
+    scope: 'TENANT',
+    description:
+      'Manage products and categories, service recipes, reorder levels and the stock policy',
+  },
+  {
+    key: 'inventory.adjust',
+    scope: 'TENANT',
+    description: 'Adjust stock: counts, damage, expiry and other write-offs',
+  },
+  {
+    key: 'inventory.transfer',
+    scope: 'TENANT',
+    description: 'Send stock to another branch and receive transfers',
+  },
+  {
+    key: 'purchase-orders.manage',
+    scope: 'TENANT',
+    description: 'Create, send, close and cancel purchase orders',
+  },
+  {
+    key: 'purchase-orders.receive',
+    scope: 'TENANT',
+    description: 'Receive deliveries into stock (goods receipts)',
+  },
+  { key: 'suppliers.view', scope: 'TENANT', description: 'View suppliers' },
+  { key: 'suppliers.manage', scope: 'TENANT', description: 'Add and change suppliers' },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

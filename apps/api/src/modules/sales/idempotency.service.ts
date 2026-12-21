@@ -6,6 +6,15 @@ import { businessRule } from '../../common/errors/reasoned.exception.js';
 import { PrismaService, type TenantTransaction } from '../../database/prisma.service.js';
 
 export const IDEMPOTENCY_HEADER = 'idempotency-key';
+/** Swagger header doc for endpoints that take an Idempotency-Key. */
+export const IDEMPOTENCY_DOC = {
+  name: 'Idempotency-Key',
+  required: true,
+  description:
+    'Unique per attempt (8–100 of A–Z a–z 0–9 _ . : -). A retry with the same key and body ' +
+    'returns the first result; the same key with another body is 422 IDEMPOTENCY_KEY_REUSED.',
+} as const;
+
 const KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,100}$/;
 
 export interface IdempotentOutcome<T> {

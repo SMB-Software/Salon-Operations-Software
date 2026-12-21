@@ -27,7 +27,8 @@ import { SalesSettingsService } from './sales-settings.service.js';
  * branches, tenants (business settings), customers, employees, services and
  * appointments (checkout completes the visit). Emits invoice.* domain events
  * after commit. Packages, memberships and loyalty (Phase 5) plug into checkout
- * through SalesPorts and the settlement participants.
+ * through SalesPorts and the settlement participants, and so does inventory
+ * (Phase 6) for retail products and the stock services use.
  */
 @Module({
   imports: [
@@ -55,6 +56,14 @@ import { SalesSettingsService } from './sales-settings.service.js';
     InvoicesService,
     InvoiceCorrectionsService,
   ],
-  exports: [InvoicesService, SalesPorts, SalesSettingsService],
+  // Inventory (Phase 6) numbers its stock documents and makes them retry-safe
+  // with the same sequences and idempotency keys as sales documents.
+  exports: [
+    InvoicesService,
+    SalesPorts,
+    SalesSettingsService,
+    DocumentSequencesService,
+    IdempotencyService,
+  ],
 })
 export class SalesModule {}

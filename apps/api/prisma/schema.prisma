@@ -206,6 +206,10 @@ model Tenant {
   servicePackages   ServicePackage[]
   membershipPlans   MembershipPlan[]
   loyaltyProgram    LoyaltyProgram?
+  productCategories ProductCategory[]
+  products          Product[]
+  suppliers         Supplier[]
+  inventorySettings InventorySetting?
 
   @@index([status])
   @@map("tenants")
@@ -295,6 +299,13 @@ model Branch {
   payrolls        Payroll[]
   packagesSold    CustomerPackage[]
   membershipsSold CustomerMembership[]
+  stockBalances   StockBalance[]
+  stockMovements  StockMovement[]
+  purchaseOrders  PurchaseOrder[]
+  goodsReceipts   GoodsReceipt[]
+  adjustments     StockAdjustment[]
+  transfersOut    StockTransfer[]       @relation("TransferFrom")
+  transfersIn     StockTransfer[]       @relation("TransferTo")
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -740,6 +751,7 @@ model Service {
   commissionRules  CommissionRule[]
   packageServices  PackageService[]
   packageItems     CustomerPackageItem[]
+  recipeItems      ServiceRecipeItem[]
 
   @@unique([tenantId, id])
   @@index([tenantId, categoryId])
@@ -1033,6 +1045,11 @@ model AppointmentStatusHistory {
 enum DocumentType {
   INVOICE
   CREDIT_NOTE
+  /// Phase 6 stock documents.
+  PURCHASE_ORDER
+  GOODS_RECEIPT
+  STOCK_ADJUSTMENT
+  STOCK_TRANSFER
 
   @@map("document_type")
 }
@@ -1057,6 +1074,8 @@ enum InvoiceItemType {
   PACKAGE
   /// Sells a membership (Phase 5).
   MEMBERSHIP
+  /// Sells a retail product from the branch's stock (Phase 6).
+  PRODUCT
 
   @@map("invoice_item_type")
 }
@@ -1279,6 +1298,7 @@ model Invoice {
   membershipsSold CustomerMembership[] @relation("MembershipSale")
   packageUsages   PackageUsage[]
   loyalty         LoyaltyTransaction[]
+  stockMovements  StockMovement[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, sequenceNumber])
@@ -1298,6 +1318,8 @@ model InvoiceItem {
   sortOrder            Int             @default(0) @map("sort_order") @db.SmallInt
   type                 InvoiceItemType
   serviceId            String?         @map("service_id") @db.Uuid
+  /// The retail product sold (PRODUCT lines, Phase 6).
+  productId            String?         @map("product_id") @db.Uuid
   appointmentLineId    String?         @map("appointment_line_id") @db.Uuid
   /// Who performed the service (commissions, Phase 4).
   employeeId           String?         @map("employee_id") @db.Uuid
@@ -1320,6 +1342,7 @@ model InvoiceItem {
 
   invoice            Invoice             @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
   service            Service?            @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  product            Product?            @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
   appointmentLine    AppointmentLine?    @relation(fields: [tenantId, appointmentLineId], references: [tenantId, id], onDelete: Restrict)
   employee           Employee?           @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
   taxes              InvoiceTax[]
@@ -1329,6 +1352,7 @@ model InvoiceItem {
   customerPackage    CustomerPackage?
   customerMembership CustomerMembership?
   packageUsages      PackageUsage[]
+  stockMovements     StockMovement[]
 
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
@@ -1449,6 +1473,8 @@ model CreditNote {
   commissions Commission[]
   loyalty     LoyaltyTransaction[]
 
+  stockMovements StockMovement[]
+
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, sequenceNumber])
   @@index([tenantId, invoiceId])
@@ -1466,6 +1492,8 @@ model CreditNoteItem {
   netAmount           Decimal  @map("net_amount") @db.Decimal(14, 2)
   serviceChargeAmount Decimal  @map("service_charge_amount") @db.Decimal(14, 2)
   taxAmount           Decimal  @map("tax_amount") @db.Decimal(14, 2)
+  /// Units of a PRODUCT line put back in stock with this refund (Phase 6); null: none.
+  restockQuantity     Decimal? @map("restock_quantity") @db.Decimal(12, 3)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   creditNote  CreditNote  @relation(fields: [tenantId, creditNoteId], references: [tenantId, id], onDelete: Restrict)
@@ -1606,6 +1634,8 @@ model CashDrawerMovement {
 enum CommissionItemType {
   SERVICE
   CUSTOM
+  /// Retail products (Phase 6).
+  PRODUCT
 
   @@map("commission_item_type")
 }
@@ -2293,4 +2323,468 @@ model LoyaltyTransaction {
   @@index([tenantId, customerId, createdAt])
   @@index([tenantId, invoiceId])
   @@map("loyalty_transactions")
+}
+
+// =============================================================================
+// Phase 6 — inventory and suppliers (inventory and suppliers modules).
+//
+// Stock has one source of truth: the append-only stock_movements ledger.
+// stock_balances keeps each branch's running total for speed, and the
+// database checks at commit that it equals the sum of the movements (Phase 6
+// acceptance). Goods receipts, adjustments and transfers are documents that
+// create movements; the till's sales and services create them through the
+// inventory checkout port (ADR-019).
+// =============================================================================
+
+/// RECEIPT: goods received. SALE / SALE_RETURN: sold at the till, put back by
+/// a void or refund. CONSUMPTION / CONSUMPTION_RETURN: used by a service, given
+/// back by a void. ADJUSTMENT: counts and write-offs. TRANSFER_*: between branches.
+enum StockMovementType {
+  RECEIPT
+  SALE
+  SALE_RETURN
+  CONSUMPTION
+  CONSUMPTION_RETURN
+  ADJUSTMENT
+  TRANSFER_OUT
+  TRANSFER_IN
+
+  @@map("stock_movement_type")
+}
+
+enum StockAdjustmentReason {
+  COUNT
+  DAMAGED
+  EXPIRED
+  LOST
+  INTERNAL_USE
+  OPENING
+  RETURNED_TO_SUPPLIER
+  OTHER
+
+  @@map("stock_adjustment_reason")
+}
+
+/// DRAFT → ORDERED → PARTIALLY_RECEIVED → RECEIVED; CLOSED: closed short;
+/// CANCELLED: called off before anything arrived.
+enum PurchaseOrderStatus {
+  DRAFT
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CLOSED
+  CANCELLED
+
+  @@map("purchase_order_status")
+}
+
+enum StockTransferStatus {
+  IN_TRANSIT
+  RECEIVED
+  CANCELLED
+
+  @@map("stock_transfer_status")
+}
+
+/// Tenant-editable grouping of products (Hair care, Nail, Retail...).
+model ProductCategory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String   @db.VarChar(100)
+  sortOrder Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  products Product[]
+
+  @@unique([tenantId, id])
+  @@map("product_categories")
+}
+
+/// A product the business stocks (BR-I1): sold at the till (retail), used up
+/// by services (consumable), or both. Retired, never deleted: the ledger
+/// refers to it.
+model Product {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  categoryId   String?  @map("category_id") @db.Uuid
+  name         String   @db.VarChar(150)
+  description  String?  @db.VarChar(1000)
+  /// The business's own code; unique ignoring case when set.
+  sku          String?  @db.VarChar(64)
+  barcode      String?  @db.VarChar(64)
+  /// What one unit of stock is: "pcs", "ml", "g"... Quantities have up to 3 decimals.
+  unit         String   @default("pcs") @db.VarChar(16)
+  isRetail     Boolean  @default(true) @map("is_retail")
+  isConsumable Boolean  @default(false) @map("is_consumable")
+  /// Till price; required for retail products.
+  retailPrice  Decimal? @map("retail_price") @db.Decimal(14, 2)
+  /// Cost of one unit: set by hand, then the latest goods receipt's.
+  costPrice    Decimal? @map("cost_price") @db.Decimal(14, 2)
+  /// Receipts record batch numbers and expiry; stock-outs take the first expiry first.
+  trackBatches Boolean  @default(false) @map("track_batches")
+  /// Low-stock threshold at every branch, unless the branch's balance sets its own.
+  reorderLevel Decimal? @map("reorder_level") @db.Decimal(12, 3)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String?  @map("created_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  category      ProductCategory?    @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict)
+  batches       ProductBatch[]
+  balances      StockBalance[]
+  movements     StockMovement[]
+  recipeItems   ServiceRecipeItem[]
+  orderLines    PurchaseOrderItem[]
+  receiptLines  GoodsReceiptItem[]
+  transferLines StockTransferItem[]
+  invoiceItems  InvoiceItem[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, categoryId])
+  @@index([tenantId, isActive])
+  @@map("products")
+}
+
+/// A batch (lot) of a product with its expiry (BR-I3). The same batch can be
+/// held at several branches; what each holds is the sum of its movements.
+model ProductBatch {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  productId   String    @map("product_id") @db.Uuid
+  batchNumber String    @map("batch_number") @db.VarChar(64)
+  expiresOn   DateTime? @map("expires_on") @db.Date
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  product       Product             @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  movements     StockMovement[]
+  receiptLines  GoodsReceiptItem[]
+  transferLines StockTransferItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, productId, batchNumber])
+  @@map("product_batches")
+}
+
+/// Business-wide stock policy, 1:1 with the tenant; created on first change.
+model InventorySetting {
+  tenantId           String   @id @map("tenant_id") @db.Uuid
+  /// Sales, adjustments and transfers may take a branch below zero.
+  /// Services always use what their recipes need.
+  allowNegativeStock Boolean  @default(false) @map("allow_negative_stock")
+  updatedById        String?  @map("updated_by_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("inventory_settings")
+}
+
+/// A service's recipe: products used up each time it is done.
+model ServiceRecipeItem {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  serviceId String   @map("service_id") @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  /// Used per service, in the product's unit.
+  quantity  Decimal  @db.Decimal(12, 3)
+  sortOrder Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  service Service @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  product Product @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, serviceId, productId])
+  @@index([tenantId, productId])
+  @@map("service_recipe_items")
+}
+
+/// What a branch holds of a product: the running sum of its stock movements
+/// (checked by the database at commit), kept for speed. Its own reorder
+/// level overrides the product's.
+model StockBalance {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  branchId     String   @map("branch_id") @db.Uuid
+  productId    String   @map("product_id") @db.Uuid
+  quantity     Decimal  @default(0) @db.Decimal(12, 3)
+  reorderLevel Decimal? @map("reorder_level") @db.Decimal(12, 3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  branch  Branch  @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  product Product @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, branchId, productId])
+  @@index([tenantId, productId])
+  @@map("stock_balances")
+}
+
+/// The stock ledger (BR-I2): append-only, one row per change of a product's
+/// stock at a branch, signed, with the document that caused it.
+model StockMovement {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  branchId       String            @map("branch_id") @db.Uuid
+  productId      String            @map("product_id") @db.Uuid
+  batchId        String?           @map("batch_id") @db.Uuid
+  type           StockMovementType
+  /// Signed: positive in, negative out.
+  quantity       Decimal           @db.Decimal(12, 3)
+  /// The branch's balance after this movement. Set by the database.
+  balanceAfter   Decimal           @default(0) @map("balance_after") @db.Decimal(12, 3)
+  /// Cost of one unit (receipt cost; the product's cost for other movements).
+  unitCost       Decimal?          @map("unit_cost") @db.Decimal(14, 2)
+  goodsReceiptId String?           @map("goods_receipt_id") @db.Uuid
+  adjustmentId   String?           @map("adjustment_id") @db.Uuid
+  transferId     String?           @map("transfer_id") @db.Uuid
+  invoiceId      String?           @map("invoice_id") @db.Uuid
+  invoiceItemId  String?           @map("invoice_item_id") @db.Uuid
+  creditNoteId   String?           @map("credit_note_id") @db.Uuid
+  /// *_RETURN: the sale or consumption it puts back.
+  reversesId     String?           @map("reverses_id") @db.Uuid
+  note           String?           @db.VarChar(255)
+  businessDate   DateTime          @map("business_date") @db.Date
+  actorUserId    String?           @map("actor_user_id") @db.Uuid
+  actorName      String?           @map("actor_name") @db.VarChar(150)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  branch       Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  product      Product          @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  batch        ProductBatch?    @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+  goodsReceipt GoodsReceipt?    @relation(fields: [tenantId, goodsReceiptId], references: [tenantId, id], onDelete: Restrict)
+  adjustment   StockAdjustment? @relation(fields: [tenantId, adjustmentId], references: [tenantId, id], onDelete: Restrict)
+  transfer     StockTransfer?   @relation(fields: [tenantId, transferId], references: [tenantId, id], onDelete: Restrict)
+  invoice      Invoice?         @relation(fields: [tenantId, invoiceId], references: [tenantId, id], onDelete: Restrict)
+  invoiceItem  InvoiceItem?     @relation(fields: [tenantId, invoiceItemId], references: [tenantId, id], onDelete: Restrict)
+  creditNote   CreditNote?      @relation(fields: [tenantId, creditNoteId], references: [tenantId, id], onDelete: Restrict)
+  reverses     StockMovement?   @relation("StockMovementReturn", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict)
+  returnedBy   StockMovement[]  @relation("StockMovementReturn")
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, productId, createdAt])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, invoiceId])
+  @@index([tenantId, batchId])
+  @@map("stock_movements")
+}
+
+/// Someone the business buys stock from. Retired, never deleted.
+model Supplier {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String   @db.VarChar(150)
+  contactName String?  @map("contact_name") @db.VarChar(150)
+  /// E.164.
+  phone       String?  @db.VarChar(20)
+  email       String?  @db.VarChar(254)
+  address     String?  @db.VarChar(500)
+  taxNumber   String?  @map("tax_number") @db.VarChar(50)
+  notes       String?  @db.VarChar(1000)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, isActive])
+  @@map("suppliers")
+}
+
+/// An order to a supplier for delivery to a branch (BR-I3), numbered per branch.
+/// Lines change only while it is a draft; receipts fill it in.
+model PurchaseOrder {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  branchId       String              @map("branch_id") @db.Uuid
+  supplierId     String              @map("supplier_id") @db.Uuid
+  sequenceNumber Int                 @map("sequence_number")
+  number         String              @db.VarChar(40)
+  status         PurchaseOrderStatus @default(DRAFT)
+  expectedOn     DateTime?           @map("expected_on") @db.Date
+  notes          String?             @db.VarChar(1000)
+  /// Σ line totals.
+  total          Decimal             @default(0) @db.Decimal(14, 2)
+  orderedAt      DateTime?           @map("ordered_at") @db.Timestamptz(6)
+  orderedById    String?             @map("ordered_by_id") @db.Uuid
+  closedAt       DateTime?           @map("closed_at") @db.Timestamptz(6)
+  closedByName   String?             @map("closed_by_name") @db.VarChar(150)
+  closeReason    String?             @map("close_reason") @db.VarChar(255)
+  createdById    String?             @map("created_by_id") @db.Uuid
+  createdByName  String?             @map("created_by_name") @db.VarChar(150)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  branch   Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  supplier Supplier            @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  items    PurchaseOrderItem[]
+  receipts GoodsReceipt[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, sequenceNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, supplierId])
+  @@map("purchase_orders")
+}
+
+/// A line of a purchase order. received_quantity is the sum of its receipt
+/// lines (checked by the database at commit).
+model PurchaseOrderItem {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  purchaseOrderId  String   @map("purchase_order_id") @db.Uuid
+  productId        String   @map("product_id") @db.Uuid
+  sortOrder        Int      @default(0) @map("sort_order") @db.SmallInt
+  quantity         Decimal  @db.Decimal(12, 3)
+  receivedQuantity Decimal  @default(0) @map("received_quantity") @db.Decimal(12, 3)
+  unitCost         Decimal  @map("unit_cost") @db.Decimal(14, 2)
+  lineTotal        Decimal  @map("line_total") @db.Decimal(14, 2)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purchaseOrder PurchaseOrder      @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
+  product       Product            @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  receiptLines  GoodsReceiptItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, purchaseOrderId, productId])
+  @@map("purchase_order_items")
+}
+
+/// Goods received at a branch (BR-I3), against a purchase order (partial
+/// deliveries allowed) or without one. Immutable.
+model GoodsReceipt {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  sequenceNumber    Int      @map("sequence_number")
+  number            String   @db.VarChar(40)
+  purchaseOrderId   String?  @map("purchase_order_id") @db.Uuid
+  supplierId        String?  @map("supplier_id") @db.Uuid
+  /// The supplier's delivery note or invoice number.
+  supplierReference String?  @map("supplier_reference") @db.VarChar(100)
+  receivedOn        DateTime @map("received_on") @db.Date
+  notes             String?  @db.VarChar(1000)
+  total             Decimal  @db.Decimal(14, 2)
+  createdById       String?  @map("created_by_id") @db.Uuid
+  createdByName     String?  @map("created_by_name") @db.VarChar(150)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  branch        Branch             @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder?     @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
+  supplier      Supplier?          @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  items         GoodsReceiptItem[]
+  movements     StockMovement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, sequenceNumber])
+  @@index([tenantId, purchaseOrderId])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id                  String   @id @default(uuid(7)) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  goodsReceiptId      String   @map("goods_receipt_id") @db.Uuid
+  productId           String   @map("product_id") @db.Uuid
+  purchaseOrderItemId String?  @map("purchase_order_item_id") @db.Uuid
+  batchId             String?  @map("batch_id") @db.Uuid
+  sortOrder           Int      @default(0) @map("sort_order") @db.SmallInt
+  quantity            Decimal  @db.Decimal(12, 3)
+  unitCost            Decimal  @map("unit_cost") @db.Decimal(14, 2)
+  lineTotal           Decimal  @map("line_total") @db.Decimal(14, 2)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  goodsReceipt      GoodsReceipt       @relation(fields: [tenantId, goodsReceiptId], references: [tenantId, id], onDelete: Restrict)
+  product           Product            @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  purchaseOrderItem PurchaseOrderItem? @relation(fields: [tenantId, purchaseOrderItemId], references: [tenantId, id], onDelete: Restrict)
+  batch             ProductBatch?      @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, goodsReceiptId])
+  @@index([tenantId, purchaseOrderItemId])
+  @@map("goods_receipt_items")
+}
+
+/// A reason-coded stock change at a branch (count, damage, expiry...). Not a
+/// stock mechanism of its own: its lines are the stock movements it created.
+model StockAdjustment {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  tenantId       String                @map("tenant_id") @db.Uuid
+  branchId       String                @map("branch_id") @db.Uuid
+  sequenceNumber Int                   @map("sequence_number")
+  number         String                @db.VarChar(40)
+  reason         StockAdjustmentReason
+  note           String?               @db.VarChar(500)
+  businessDate   DateTime              @map("business_date") @db.Date
+  createdById    String?               @map("created_by_id") @db.Uuid
+  createdByName  String?               @map("created_by_name") @db.VarChar(150)
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  branch    Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  movements StockMovement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, sequenceNumber])
+  @@index([tenantId, branchId, createdAt])
+  @@map("stock_adjustments")
+}
+
+/// Stock sent from one branch to another, numbered at the sending branch. It
+/// leaves on sending (IN_TRANSIT) and arrives on receipt; a cancelled
+/// transfer goes back to the sender.
+model StockTransfer {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  fromBranchId    String              @map("from_branch_id") @db.Uuid
+  toBranchId      String              @map("to_branch_id") @db.Uuid
+  sequenceNumber  Int                 @map("sequence_number")
+  number          String              @db.VarChar(40)
+  status          StockTransferStatus @default(IN_TRANSIT)
+  notes           String?             @db.VarChar(500)
+  sentById        String?             @map("sent_by_id") @db.Uuid
+  sentByName      String?             @map("sent_by_name") @db.VarChar(150)
+  sentAt          DateTime            @default(now()) @map("sent_at") @db.Timestamptz(6)
+  receivedById    String?             @map("received_by_id") @db.Uuid
+  receivedByName  String?             @map("received_by_name") @db.VarChar(150)
+  receivedAt      DateTime?           @map("received_at") @db.Timestamptz(6)
+  cancelledAt     DateTime?           @map("cancelled_at") @db.Timestamptz(6)
+  cancelledByName String?             @map("cancelled_by_name") @db.VarChar(150)
+  cancelReason    String?             @map("cancel_reason") @db.VarChar(255)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  fromBranch Branch              @relation("TransferFrom", fields: [tenantId, fromBranchId], references: [tenantId, id], onDelete: Restrict)
+  toBranch   Branch              @relation("TransferTo", fields: [tenantId, toBranchId], references: [tenantId, id], onDelete: Restrict)
+  items      StockTransferItem[]
+  movements  StockMovement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, fromBranchId, sequenceNumber])
+  @@index([tenantId, toBranchId, status])
+  @@index([tenantId, fromBranchId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  transferId String   @map("transfer_id") @db.Uuid
+  productId  String   @map("product_id") @db.Uuid
+  batchId    String?  @map("batch_id") @db.Uuid
+  sortOrder  Int      @default(0) @map("sort_order") @db.SmallInt
+  quantity   Decimal  @db.Decimal(12, 3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  transfer StockTransfer @relation(fields: [tenantId, transferId], references: [tenantId, id], onDelete: Restrict)
+  product  Product       @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  batch    ProductBatch? @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, transferId])
+  @@map("stock_transfer_items")
 }

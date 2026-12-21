@@ -99,7 +99,7 @@ Offset pagination is the default. High-volume feeds (audit log, stock movements)
 ## Concurrency and idempotency
 
 - Editable resources expose `updatedAt`. Clients send it back as `If-Unmodified-Since` or `expectedUpdatedAt`; a mismatch → 409. Required for appointments, settings and price lists from Phase 2.
-- `POST` endpoints that move money require an `Idempotency-Key` header (Phase 3): `POST /sales/invoices` (checkout), `/sales/invoices/:id/payments`, `/:id/void` and `/:id/refunds`; stock movements will follow in Phase 6.
+- `POST` endpoints that move money require an `Idempotency-Key` header (Phase 3): `POST /sales/invoices` (checkout), `/sales/invoices/:id/payments`, `/:id/void` and `/:id/refunds`; and, since Phase 6, those that move stock: `POST /inventory/goods-receipts`, `/inventory/adjustments` and `/inventory/transfers`.
   - The key is 8–100 characters of `A–Z a–z 0–9 _ . : -` (the web app sends a UUID per attempt). Missing or malformed → 400.
   - The key is stored with the operation's scope and a SHA-256 of the request body, **in the same transaction** as the work, so a crash can't leave a key without its result (or a result without its key).
   - A retry with the same key and body returns the original result (same status code, same invoice); nothing is charged twice. The same key with a different body or on another operation → 422 `IDEMPOTENCY_KEY_REUSED`.
