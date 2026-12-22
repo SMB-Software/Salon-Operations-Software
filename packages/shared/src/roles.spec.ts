@@ -269,3 +269,29 @@ describe('Phase 8 role grants', () => {
     }
   });
 });
+
+describe('Phase 9 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+
+  it('leaves online booking rules and deposits to administrators', () => {
+    expect(grants('business-admin')).toContain('online-booking.manage');
+    for (const role of [
+      'branch-manager',
+      'receptionist',
+      'beautician',
+      'accountant',
+      'inventory-manager',
+    ]) {
+      expect(grants(role), role).not.toContain('online-booking.manage');
+    }
+  });
+
+  it('lets the front desk run the waitlist and use deposits at the till', () => {
+    for (const permission of ['appointments.view', 'appointments.create', 'sales.create']) {
+      expect(grants('receptionist')).toContain(permission);
+    }
+  });
+});

@@ -190,6 +190,7 @@ export function toInvoiceDto(row: InvoiceRow): InvoiceResponseDto {
       reference: p.reference,
       giftVoucherCode: p.giftVoucher?.code ?? null,
       loyaltyPoints: p.loyaltyEntries[0] ? Math.abs(p.loyaltyEntries[0].points) : null,
+      bookingDepositId: p.bookingDepositId,
       creditNoteId: p.creditNoteId,
       businessDate: fromDateColumn(p.businessDate),
       receivedBy: { userId: p.receivedById, name: p.receivedByName },

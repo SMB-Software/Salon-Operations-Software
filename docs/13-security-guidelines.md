@@ -63,6 +63,13 @@ A resource from another tenant returns **404**, not 403.
 - `POST /messaging/unsubscribe` takes an HMAC-signed token naming the business, client and channel (`MESSAGE_LINK_SECRET`); it can only turn marketing off, is rate-limited, and the web page asks for a click (mail scanners open links).
 - Receipts only move a message forward (`SENT` → `DELIVERED` → `READ`); they cannot resend or rewrite one. Logs mask phone numbers and email addresses.
 
+## Public booking and payment notices (Phase 9)
+
+- The public booking API (`/public/booking/:slug/...`) runs as an online-booking **service principal** confined to the business, with no permissions ([ADR-023](20-architecture-decisions.md#adr-023-public-booking-runs-as-a-service-principal-deposits-behind-a-payment-gateway-port)). It reveals only what a client needs: branch names, addresses and phones, services offered online with prices and staff names as the business entered them, and free start times (never who is booked). Unknown, suspended and closed businesses answer the same 404.
+- Rate limits per address (browsing 120 a minute; bookings, cancellations and waitlist joins 10 per 10 minutes), a honeypot field, at most 3 upcoming online bookings per mobile number, and the booking window. The client's link is an HMAC-signed token in the request body (`BOOKING_LINK_SECRET`); the web page sets `referrer: no-referrer`.
+- `POST /webhooks/payments/:driver` accepts only notices signed by the configured provider (PayHere `md5sig` with the merchant secret; the test gateway's HMAC). Amount and currency must match the deposit; repeated notices change nothing. The browser's return to our page confirms nothing. The test gateway is refused in production.
+- Card details are entered only on the provider's hosted page; we store the provider's payment id, never card data (no PCI scope beyond SAQ A).
+
 ## Data protection (Sri Lanka PDPA No. 9 of 2022)
 
 - **Minimise**: collect only what a module needs. Allergy and treatment notes are sensitive: restrict them by permission.

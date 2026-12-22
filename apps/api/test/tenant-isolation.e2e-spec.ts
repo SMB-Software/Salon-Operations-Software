@@ -750,6 +750,41 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       data: { ...b, notificationId: staffNoticeB.id, userId: userA },
     });
 
+    // Phase 9 tables: one row of each in business B only.
+    await owner.onlineBookingSetting.create({ data: { ...b, enabled: true } });
+    await owner.onlineBookingService.create({ data: { ...b, serviceId: serviceB.id } });
+    const onlineBookingB = await owner.onlineBooking.create({
+      data: {
+        ...b,
+        branchId: branchB.id,
+        appointmentId: appointmentB.id,
+        customerId: customerB.id,
+        reference: 'BBBBBBBB',
+        status: 'PENDING_PAYMENT',
+        holdExpiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    await owner.bookingDeposit.create({
+      data: {
+        ...b,
+        onlineBookingId: onlineBookingB.id,
+        branchId: branchB.id,
+        customerId: customerB.id,
+        amount: '500',
+        currencyCode: 'LKR',
+        provider: 'test',
+      },
+    });
+    await owner.waitlistEntry.create({
+      data: {
+        ...b,
+        branchId: branchB.id,
+        customerId: customerB.id,
+        serviceId: serviceB.id,
+        date: new Date('2030-01-01T00:00:00Z'),
+      },
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
@@ -765,6 +800,12 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 9 rows, children first.
+    await owner.waitlistEntry.deleteMany(both);
+    await owner.bookingDeposit.deleteMany(both);
+    await owner.onlineBooking.deleteMany(both);
+    await owner.onlineBookingService.deleteMany(both);
+    await owner.onlineBookingSetting.deleteMany(both);
     // Phase 8 rows, children first. Append-only rows (deliveries, notices)
     // refuse DELETE only to the app role; the owner may clean up.
     await owner.staffNotificationRead.deleteMany(both);
@@ -1643,6 +1684,64 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       ).rejects.toThrow();
       await expect(
         app.withTenant(tenantB, (tx) => tx.outboxEvent.deleteMany({})),
+      ).rejects.toThrow();
+    });
+  });
+  describe('Phase 9 tables', () => {
+    const PHASE_9 = [
+      'onlineBookingSetting',
+      'onlineBookingService',
+      'onlineBooking',
+      'bookingDeposit',
+      'waitlistEntry',
+    ] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_9)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        settings: (await tx.onlineBookingSetting.updateMany({ data: { enabled: false } })).count,
+        services: (await tx.onlineBookingService.deleteMany({})).count,
+        bookings: (await tx.onlineBooking.updateMany({ data: { status: 'EXPIRED' } })).count,
+        deposits: (await tx.bookingDeposit.updateMany({ data: { status: 'EXPIRED' } })).count,
+        waitlist: (await tx.waitlistEntry.updateMany({ data: { status: 'CANCELLED' } })).count,
+      }));
+      expect(touched).toEqual({ settings: 0, services: 0, bookings: 0, deposits: 0, waitlist: 0 });
+    });
+
+    it('never deletes bookings, deposits or waitlist entries, and guards deposit states', async () => {
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.onlineBooking.deleteMany({})),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.bookingDeposit.deleteMany({})),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.waitlistEntry.deleteMany({})),
+      ).rejects.toThrow();
+      // PENDING → REFUNDED skips payment; the amount never changes (owner role too).
+      const deposit = await owner.bookingDeposit.findFirstOrThrow({ where: { tenantId: tenantB } });
+      await expect(
+        owner.bookingDeposit.update({
+          where: { id: deposit.id },
+          data: { status: 'REFUNDED', refundedAt: new Date(), refundedAmount: '1' },
+        }),
+      ).rejects.toThrow();
+      await expect(
+        owner.bookingDeposit.update({ where: { id: deposit.id }, data: { amount: '1' } }),
       ).rejects.toThrow();
     });
   });

@@ -1,5 +1,6 @@
 export * from './api.js';
 export * from './benefits.js';
+export * from './booking.js';
 export * from './compensation.js';
 export * from './contracts.js';
 export * from './finance.js';

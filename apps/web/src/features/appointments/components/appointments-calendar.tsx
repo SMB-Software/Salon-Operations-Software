@@ -1,7 +1,16 @@
 'use client';
 
 import { addDays, localDate, minutesToTime, startOfWeek, zonedTimeToUtc } from '@salon/shared';
-import { CalendarDays, ChevronLeft, ChevronRight, DoorOpen, MapPin, Plus } from 'lucide-react';
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  DoorOpen,
+  ListChecks,
+  MapPin,
+  Plus,
+} from 'lucide-react';
+import Link from 'next/link';
 import { useLocale } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -62,6 +71,7 @@ function Calendar({
 }) {
   const locale = useLocale();
   const canCreate = usePermission('appointments.create');
+  const canSeeWaitlist = usePermission('appointments.view');
   const canUpdate = usePermission('appointments.update');
   const today = localDate(new Date(), timeZone);
   const [view, setView] = useState<View>('day');
@@ -125,18 +135,28 @@ function Calendar({
         title="Appointments"
         description={branchName}
         actions={
-          canCreate && (
-            <>
-              <Button variant="outline" onClick={() => setBooking({ date: today, walkIn: true })}>
-                <DoorOpen aria-hidden />
-                Walk-in
+          <>
+            {canSeeWaitlist && (
+              <Button variant="outline" asChild>
+                <Link href="/appointments/waitlist">
+                  <ListChecks aria-hidden />
+                  Waitlist
+                </Link>
               </Button>
-              <Button onClick={() => setBooking({ date: date < today ? today : date })}>
-                <Plus aria-hidden />
-                New booking
-              </Button>
-            </>
-          )
+            )}
+            {canCreate && (
+              <>
+                <Button variant="outline" onClick={() => setBooking({ date: today, walkIn: true })}>
+                  <DoorOpen aria-hidden />
+                  Walk-in
+                </Button>
+                <Button onClick={() => setBooking({ date: date < today ? today : date })}>
+                  <Plus aria-hidden />
+                  New booking
+                </Button>
+              </>
+            )}
+          </>
         }
       />
 

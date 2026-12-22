@@ -47,6 +47,20 @@ CI runs the same steps against a PostgreSQL 17 service container (it enables the
 
 Test data rules: every test creates its own users and tenants with unique emails and slugs, so suites can run against a database that already holds earlier runs (audit rows can't be deleted). Suites never depend on seed data except the permission catalog. Mock data is never written to a non-test database.
 
+## Phase 9 verification record (online booking slice)
+
+Run on the Phase 9 online-booking codebase (Windows 10, Node 22, Docker PostgreSQL 17):
+
+| Check                | Command                                                                                     | Result                                                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full gate            | `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`                             | ✅ format, lint, typecheck; shared 157, API 165, web 86 tests                                                                                                                                                                             |
+| API e2e with DB      | `pnpm test:e2e` with the three `TEST_*` variables                                           | ✅ 333 passed: online booking acceptance suite (20), tenant isolation incl. the Phase 9 tables, route access (8 new public routes: the booking page API, the manage link, the public waitlist and the payment notice), all earlier suites |
+| Schema drift         | `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code` | ✅ none on `salon_test` and on the development database after `prisma migrate deploy`                                                                                                                                                     |
+| Built API starts     | `pnpm build` then `node dist/main.js`                                                       | ✅ starts with 5 sweeps; 13 online booking, waitlist and payment notice paths in `/api/docs-json`                                                                                                                                         |
+| Web production build | `pnpm --filter @salon/web build`                                                            | ✅ `/book/[slug]`, `/book/[slug]/booking`, `/pay/test`, `/settings/online-booking`, `/appointments/waitlist`, `/sales/deposits`                                                                                                           |
+
+What the suites prove for Phase 9: the public API shows only the services offered online and free times, and a business that doesn't take bookings online answers 404 (existing bookings stay viewable); bookings inside the lead time, from bots, or beyond 3 upcoming per mobile number are refused; two clients racing for one time get one booking and a 409 `SLOT_TAKEN`; a deposit holds the time until a correctly signed notice with the right amount arrives, repeated notices change nothing, a bad signature is refused, unpaid holds are released by the sweep, and a late payment is kept and the desk told; deposits are used at the till only for their client and up to what is left (the database also refuses more than was paid), restored by a void, and refunded only when paid; the client's link opens and cancels only their booking and honours the cut-off; a freed time offers the slot to the first waiting clients and booking them closes the entry; another business sees none of it.
+
 ## Phase 7 verification record
 
 Run on the Phase 7 codebase (Windows 10, Node 22, Docker PostgreSQL 17 and Mailpit):

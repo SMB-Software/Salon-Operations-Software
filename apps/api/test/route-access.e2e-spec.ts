@@ -107,6 +107,16 @@ describe('route access declarations', () => {
         'MessagingPublicController.unsubscribe',
         'MessagingPublicController.verify',
         'MessagingPublicController.whatsapp',
+        // The public booking page and the client's signed booking link, the
+        // payment provider's signed notices (Phase 9).
+        'PaymentWebhooksController.notice',
+        'PublicBookingController.availability',
+        'PublicBookingController.book',
+        'PublicBookingController.cancel',
+        'PublicBookingController.open',
+        'PublicBookingController.profile',
+        'PublicBookingController.services',
+        'PublicWaitlistController.join',
       ].sort(),
     );
   });

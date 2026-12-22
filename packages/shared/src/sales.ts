@@ -31,12 +31,15 @@ export const PAYMENT_METHOD_TYPES = [
   'GIFT_VOUCHER',
   'OTHER',
   'LOYALTY_POINTS',
+  /** A deposit the client paid online when booking (Phase 9); the method is created by online booking. */
+  'ONLINE_DEPOSIT',
 ] as const;
 export type PaymentMethodType = (typeof PAYMENT_METHOD_TYPES)[number];
 
 /**
  * Types a business can add methods of. LOYALTY_POINTS (Phase 5) is managed by
  * the loyalty programme: its method is created when the programme is enabled.
+ * ONLINE_DEPOSIT (Phase 9) likewise, when online booking takes deposits.
  */
 export const MANUAL_PAYMENT_METHOD_TYPES = [
   'CASH',
@@ -144,6 +147,8 @@ export interface Payment {
   giftVoucherCode: string | null;
   /** Loyalty point payments: the points taken (or given back, on a reversal). */
   loyaltyPoints: number | null;
+  /** Online deposit payments (Phase 9): the deposit used (or given back, on a reversal). */
+  bookingDepositId: string | null;
   /** Refunds: the credit note they pay out (null for reversals of a voided invoice). */
   creditNoteId: string | null;
   businessDate: string;

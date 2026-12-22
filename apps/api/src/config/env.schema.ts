@@ -160,6 +160,24 @@ export const envSchema = z
     /** Signs unsubscribe links; derived from JWT_ACCESS_SECRET when unset. */
     MESSAGE_LINK_SECRET: z.string().min(32).optional(),
 
+    // --- Online booking deposits (Phase 9; payment provider port) ------------
+    /**
+     * none: deposits can't be switched on. test: a pretend checkout page in the
+     * web app (development and tests only). payhere: PayHere hosted checkout
+     * (Sri Lanka); its notify URL is API_PUBLIC_URL/api/v1/webhooks/payments/payhere.
+     */
+    PAYMENT_GATEWAY_DRIVER: z.enum(['none', 'test', 'payhere']).default('none'),
+    PAYHERE_MERCHANT_ID: z
+      .string()
+      .regex(/^\d{4,20}$/)
+      .optional(),
+    /** Server only: signs the checkout and verifies notifications. */
+    PAYHERE_MERCHANT_SECRET: z.string().min(8).optional(),
+    /** The sandbox (sandbox.payhere.lk) or live checkout. */
+    PAYHERE_SANDBOX: booleanFromString.default(true),
+    /** Signs the client's link to their online booking; derived from JWT_ACCESS_SECRET when unset. */
+    BOOKING_LINK_SECRET: z.string().min(32).optional(),
+
     // --- Defaults for new tenants (pre-fill the onboarding form only) ---------
     PLATFORM_DEFAULT_COUNTRY: z
       .string()
@@ -226,6 +244,23 @@ export const envSchema = z
             'console and memory are for development and tests (they log or keep personal data)',
         });
       }
+    }
+    if (env.NODE_ENV === 'production' && env.PAYMENT_GATEWAY_DRIVER === 'test') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENT_GATEWAY_DRIVER'],
+        message: 'test takes no money: use "payhere" or "none" in production',
+      });
+    }
+    if (
+      env.PAYMENT_GATEWAY_DRIVER === 'payhere' &&
+      (!env.PAYHERE_MERCHANT_ID || !env.PAYHERE_MERCHANT_SECRET)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYHERE_MERCHANT_ID'],
+        message: 'PAYHERE_MERCHANT_ID and PAYHERE_MERCHANT_SECRET are required for payhere',
+      });
     }
     if (
       env.SMS_DRIVER === 'notifylk' &&

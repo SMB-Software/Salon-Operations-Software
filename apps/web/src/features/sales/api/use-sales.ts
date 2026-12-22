@@ -73,6 +73,8 @@ export interface PaymentInput {
   tenderedAmount?: string | null;
   reference?: string | null;
   giftVoucherCode?: string;
+  /** Online deposit payments (Phase 9): the client's paid deposit. */
+  bookingDepositId?: string;
 }
 
 export interface CheckoutInput {

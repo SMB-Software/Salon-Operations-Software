@@ -147,6 +147,13 @@ export class SalesSettingsService {
           'Loyalty points are switched on or off with the loyalty programme',
         );
       }
+      if (before.type === 'ONLINE_DEPOSIT' && dto.isActive !== undefined) {
+        // Deposits already paid must stay usable at the till: always on once created.
+        throw businessRule(
+          'SYSTEM_METHOD',
+          'Online deposits are managed by online booking and stay available for deposits already paid',
+        );
+      }
       const row = await this.guardName(() => tx.paymentMethod.update({ where: { id }, data: dto }));
       const diff = diffSnapshots(before, { ...dto });
       if (diff) {

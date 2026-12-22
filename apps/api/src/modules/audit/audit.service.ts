@@ -48,9 +48,12 @@ export class AuditService {
     const actor =
       entry.actor !== undefined
         ? entry.actor
-        : principal
-          ? { userId: principal.userId, fullName: principal.fullName, email: principal.email }
-          : null;
+        : principal?.service
+          ? // The platform acting for no user (the public booking page): named, no user id.
+            { userId: null, fullName: principal.fullName, email: null }
+          : principal
+            ? { userId: principal.userId, fullName: principal.fullName, email: principal.email }
+            : null;
 
     await tx.auditLog.create({
       data: {

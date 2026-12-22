@@ -353,6 +353,12 @@ export class PaymentInputDto {
   @IsString()
   @MaxLength(30)
   giftVoucherCode?: string;
+
+  /** Online deposit payments (Phase 9): the client's paid deposit to use. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  bookingDepositId?: string;
 }
 
 export class CreateInvoiceDto {

@@ -30,6 +30,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { usePhoneFormatter } from '@/features/customers/components/customer-form';
+import { OnlineBookingNote } from '@/features/online-booking/components/online-booking-note';
 import { TIME_OPTIONS } from '@/features/employees/lib/time-options';
 import { useInvoices } from '@/features/sales/api/use-sales';
 import { ApiError } from '@/lib/api-client';
@@ -190,6 +191,7 @@ function Details({
         </li>
       </ul>
 
+      {a.source === 'ONLINE' && <OnlineBookingNote appointmentId={a.id} timeZone={timeZone} />}
       {a.notes && (
         <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm whitespace-pre-wrap">{a.notes}</p>
       )}

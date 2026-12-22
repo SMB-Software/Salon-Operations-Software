@@ -1,5 +1,5 @@
 // =============================================================================
-// Salon platform — Prisma schema (Phases 0–8)
+// Salon platform — Prisma schema (Phases 0–9)
 //
 // Conventions (docs/06-database-design.md):
 //  * Models are PascalCase and map to snake_case plural tables; fields are
@@ -218,6 +218,7 @@ model Tenant {
   staffNotifications    StaffNotification[]
   customerSegments      CustomerSegment[]
   campaigns             Campaign[]
+  onlineBookingSettings OnlineBookingSetting?
 
   @@index([status])
   @@map("tenants")
@@ -317,6 +318,9 @@ model Branch {
   expenses           Expense[]
   notifications      Notification[]
   staffNotifications StaffNotification[]
+  onlineBookings     OnlineBooking[]
+  bookingDeposits    BookingDeposit[]
+  waitlistEntries    WaitlistEntry[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -662,17 +666,20 @@ model Customer {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  mergedInto    Customer?            @relation("CustomerMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict)
-  mergedFrom    Customer[]           @relation("CustomerMerge")
-  notes         CustomerNote[]
-  appointments  Appointment[]
-  invoices      Invoice[]
-  giftVouchers  GiftVoucher[]
-  packages      CustomerPackage[]
-  memberships   CustomerMembership[]
-  loyalty       LoyaltyTransaction[]
-  notifications Notification[]
+  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  mergedInto      Customer?            @relation("CustomerMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict)
+  mergedFrom      Customer[]           @relation("CustomerMerge")
+  notes           CustomerNote[]
+  appointments    Appointment[]
+  invoices        Invoice[]
+  giftVouchers    GiftVoucher[]
+  packages        CustomerPackage[]
+  memberships     CustomerMembership[]
+  loyalty         LoyaltyTransaction[]
+  notifications   Notification[]
+  onlineBookings  OnlineBooking[]
+  bookingDeposits BookingDeposit[]
+  waitlistEntries WaitlistEntry[]
 
   @@unique([tenantId, id])
   @@index([tenantId, phone])
@@ -771,6 +778,8 @@ model Service {
   packageServices  PackageService[]
   packageItems     CustomerPackageItem[]
   recipeItems      ServiceRecipeItem[]
+  onlineBooking    OnlineBookingService?
+  waitlistEntries  WaitlistEntry[]
 
   @@unique([tenantId, id])
   @@index([tenantId, categoryId])
@@ -870,6 +879,7 @@ model Employee {
   advances         EmployeeAdvance[]
   payrolls         Payroll[]
   packageUsages    PackageUsage[]
+  waitlistEntries  WaitlistEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -991,6 +1001,8 @@ model Appointment {
   history       AppointmentStatusHistory[]
   invoices      Invoice[]
   notifications Notification[]
+  onlineBooking OnlineBooking?
+  waitlistEntry WaitlistEntry[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, startsAt])
@@ -1117,6 +1129,8 @@ enum PaymentMethodType {
   OTHER
   /// Paying with loyalty points (Phase 5); the method is created by the loyalty programme.
   LOYALTY_POINTS
+  /// A deposit the client paid online when booking (Phase 9); the method is created by online booking.
+  ONLINE_DEPOSIT
 
   @@map("payment_method_type")
 }
@@ -1442,6 +1456,8 @@ model Payment {
   /// Card approval code, transfer reference...
   reference           String?           @db.VarChar(100)
   giftVoucherId       String?           @map("gift_voucher_id") @db.Uuid
+  /// ONLINE_DEPOSIT payments (and their reversals): the deposit used (Phase 9).
+  bookingDepositId    String?           @map("booking_deposit_id") @db.Uuid
   cashDrawerSessionId String?           @map("cash_drawer_session_id") @db.Uuid
   businessDate        DateTime          @map("business_date") @db.Date
   receivedById        String?           @map("received_by_id") @db.Uuid
@@ -1455,6 +1471,7 @@ model Payment {
   reversedBy        Payment[]                @relation("PaymentReversal")
   paymentMethod     PaymentMethod            @relation(fields: [tenantId, paymentMethodId], references: [tenantId, id], onDelete: Restrict)
   giftVoucher       GiftVoucher?             @relation(fields: [tenantId, giftVoucherId], references: [tenantId, id], onDelete: Restrict)
+  bookingDeposit    BookingDeposit?          @relation(fields: [tenantId, bookingDepositId], references: [tenantId, id], onDelete: Restrict)
   cashDrawerSession CashDrawerSession?       @relation(fields: [tenantId, cashDrawerSessionId], references: [tenantId, id], onDelete: Restrict)
   voucherEntries    GiftVoucherTransaction[]
   loyaltyEntries    LoyaltyTransaction[]
@@ -1463,6 +1480,7 @@ model Payment {
   @@index([tenantId, invoiceId])
   @@index([tenantId, branchId, businessDate])
   @@index([tenantId, cashDrawerSessionId])
+  @@index([tenantId, bookingDepositId])
   @@map("payments")
 }
 
@@ -2983,6 +3001,10 @@ enum StaffNotificationKind {
   LOW_STOCK
   CAMPAIGN_SENT
   MESSAGES_FAILING
+  /// Phase 9: an online booking needs the desk (cancelled online, deposit paid late).
+  ONLINE_BOOKING
+  /// Phase 9: a waitlisted client was told a time opened up.
+  WAITLIST
 
   @@map("staff_notification_kind")
 }
@@ -3231,4 +3253,203 @@ model Campaign {
   @@index([tenantId, createdAt])
   @@index([status, scheduledAt])
   @@map("campaigns")
+}
+
+// =============================================================================
+// Phase 9 — online booking, deposits and the waitlist (online-booking and
+// waitlist modules)
+//
+// A booking made on the public page is an ordinary appointment (source
+// ONLINE) plus an online_bookings row: its reference, its status while a
+// deposit is awaited, and the deposit itself. A paid deposit is the client's
+// money held by the business until it is used at the till (an ONLINE_DEPOSIT
+// payment naming it) or paid back; triggers keep what is used and refunded
+// within what was paid.
+// =============================================================================
+
+enum DepositMode {
+  NONE
+  FIXED
+  PERCENT
+
+  @@map("deposit_mode")
+}
+
+enum OnlineBookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+
+  @@map("online_booking_status")
+}
+
+enum BookingDepositStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+
+  @@map("booking_deposit_status")
+}
+
+enum WaitlistStatus {
+  WAITING
+  OFFERED
+  BOOKED
+  EXPIRED
+  CANCELLED
+
+  @@map("waitlist_status")
+}
+
+enum WaitlistSource {
+  FRONT_DESK
+  ONLINE
+
+  @@map("waitlist_source")
+}
+
+/// The rules of the public booking page, 1:1 with the tenant. Off until the
+/// business turns it on.
+model OnlineBookingSetting {
+  tenantId           String      @id @map("tenant_id") @db.Uuid
+  enabled            Boolean     @default(false)
+  /// Earliest booking, in minutes from now.
+  leadTimeMinutes    Int         @default(120) @map("lead_time_minutes") @db.SmallInt
+  /// Latest booking, in days from today.
+  horizonDays        Int         @default(60) @map("horizon_days") @db.SmallInt
+  /// Clients may cancel online until this many hours before the start.
+  cancellationHours  Int         @default(24) @map("cancellation_hours") @db.SmallInt
+  allowStaffChoice   Boolean     @default(true) @map("allow_staff_choice")
+  depositMode        DepositMode @default(NONE) @map("deposit_mode")
+  /// FIXED: the amount; PERCENT: the rate (25.0000 = 25%). Null with NONE.
+  depositValue       Decimal?    @map("deposit_value") @db.Decimal(14, 4)
+  /// How long a slot is held while the deposit is paid.
+  depositHoldMinutes Int         @default(30) @map("deposit_hold_minutes") @db.SmallInt
+  welcomeMessage     String?     @map("welcome_message") @db.VarChar(500)
+  policy             String?     @db.VarChar(1000)
+  updatedById        String?     @map("updated_by_id") @db.Uuid
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("online_booking_settings")
+}
+
+/// A service clients can book online.
+model OnlineBookingService {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  serviceId String   @map("service_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  service Service @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, serviceId])
+  @@map("online_booking_services")
+}
+
+/// An appointment booked by the client on the public page.
+model OnlineBooking {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  tenantId      String              @map("tenant_id") @db.Uuid
+  branchId      String              @map("branch_id") @db.Uuid
+  appointmentId String              @map("appointment_id") @db.Uuid
+  customerId    String              @map("customer_id") @db.Uuid
+  /// 8 characters without look-alikes, unique per business (read out on the phone).
+  reference     String              @db.VarChar(8)
+  status        OnlineBookingStatus
+  /// While a deposit is awaited: when the held slot is released.
+  holdExpiresAt DateTime?           @map("hold_expires_at") @db.Timestamptz(6)
+  confirmedAt   DateTime?           @map("confirmed_at") @db.Timestamptz(6)
+  cancelledAt   DateTime?           @map("cancelled_at") @db.Timestamptz(6)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  appointment Appointment     @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
+  customer    Customer        @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  deposit     BookingDeposit?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, appointmentId])
+  @@unique([tenantId, reference])
+  @@index([tenantId, customerId])
+  @@index([tenantId, status, holdExpiresAt])
+  @@map("online_bookings")
+}
+
+/// The deposit of an online booking, paid through the payment provider.
+/// Used at the till by ONLINE_DEPOSIT payments that name it.
+model BookingDeposit {
+  id                String               @id @default(uuid(7)) @db.Uuid
+  tenantId          String               @map("tenant_id") @db.Uuid
+  onlineBookingId   String               @map("online_booking_id") @db.Uuid
+  branchId          String               @map("branch_id") @db.Uuid
+  /// Whose money it is: only their invoices can use it.
+  customerId        String               @map("customer_id") @db.Uuid
+  amount            Decimal              @db.Decimal(14, 2)
+  currencyCode      String               @map("currency_code") @db.Char(3)
+  status            BookingDepositStatus @default(PENDING)
+  /// The payment provider driver, e.g. "payhere".
+  provider          String               @db.VarChar(32)
+  providerPaymentId String?              @map("provider_payment_id") @db.VarChar(128)
+  paidAt            DateTime?            @map("paid_at") @db.Timestamptz(6)
+  lastError         String?              @map("last_error") @db.VarChar(255)
+  /// Paid back to the client (by the provider or by hand), recorded by staff.
+  refundedAmount    Decimal              @default(0) @map("refunded_amount") @db.Decimal(14, 2)
+  refundedAt        DateTime?            @map("refunded_at") @db.Timestamptz(6)
+  refundReference   String?              @map("refund_reference") @db.VarChar(100)
+  refundedById      String?              @map("refunded_by_id") @db.Uuid
+  refundedByName    String?              @map("refunded_by_name") @db.VarChar(150)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  onlineBooking OnlineBooking @relation(fields: [tenantId, onlineBookingId], references: [tenantId, id], onDelete: Restrict)
+  branch        Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  customer      Customer      @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  payments      Payment[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, onlineBookingId])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, status, createdAt])
+  @@map("booking_deposits")
+}
+
+/// A client who wants a time on a day that is fully booked (G-15).
+model WaitlistEntry {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  tenantId      String         @map("tenant_id") @db.Uuid
+  branchId      String         @map("branch_id") @db.Uuid
+  customerId    String         @map("customer_id") @db.Uuid
+  serviceId     String         @map("service_id") @db.Uuid
+  /// A preferred person, or null for anyone.
+  employeeId    String?        @map("employee_id") @db.Uuid
+  /// Local date wanted.
+  date          DateTime       @db.Date
+  /// Minutes after local midnight; null = any time that day.
+  fromMinute    Int?           @map("from_minute") @db.SmallInt
+  toMinute      Int?           @map("to_minute") @db.SmallInt
+  notes         String?        @db.VarChar(500)
+  status        WaitlistStatus @default(WAITING)
+  source        WaitlistSource @default(FRONT_DESK)
+  offeredAt     DateTime?      @map("offered_at") @db.Timestamptz(6)
+  appointmentId String?        @map("appointment_id") @db.Uuid
+  createdById   String?        @map("created_by_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  branch      Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  customer    Customer     @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  service     Service      @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  employee    Employee?    @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict)
+  appointment Appointment? @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, date, status])
+  @@index([tenantId, customerId])
+  @@map("waitlist_entries")
 }

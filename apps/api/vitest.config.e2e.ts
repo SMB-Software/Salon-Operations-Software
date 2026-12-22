@@ -10,5 +10,7 @@ export default defineConfig({
     // Database tests share one database; run files one at a time.
     fileParallelism: false,
     testTimeout: 30_000,
+    // Suites that boot the app and seed several businesses need more than the 10 s default.
+    hookTimeout: 60_000,
   },
 });

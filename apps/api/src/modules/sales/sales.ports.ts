@@ -139,6 +139,24 @@ export interface InventoryCheckoutPort {
   ): Promise<void>;
 }
 
+/**
+ * Online booking (Phase 9). A deposit the client paid when booking online is
+ * their money held by the business; the till uses it as an ONLINE_DEPOSIT
+ * payment naming it. What is left of it is the deposit less those payments
+ * (net of reversals) and refunds, so voids give it back by themselves. The
+ * database checks the same at commit.
+ */
+export interface DepositPaymentPort {
+  /**
+   * Locks the deposit for a payment of `amount` on an invoice of `customerId`.
+   * 422 when it is not this client's, not paid, or has less than `amount` left.
+   */
+  lockForUse(
+    tx: Tx,
+    input: { bookingDepositId: string | undefined; customerId: string | null; amount: string },
+  ): Promise<void>;
+}
+
 /** Where the modules above sales plug into checkout. */
 @Injectable()
 export class SalesPorts {
@@ -146,6 +164,7 @@ export class SalesPorts {
   private membershipPort: MembershipCheckoutPort | null = null;
   private loyaltyPort: LoyaltyPaymentPort | null = null;
   private inventoryPort: InventoryCheckoutPort | null = null;
+  private depositPort: DepositPaymentPort | null = null;
 
   registerPackages(port: PackageCheckoutPort): void {
     this.packagePort = port;
@@ -161,6 +180,15 @@ export class SalesPorts {
 
   registerInventory(port: InventoryCheckoutPort): void {
     this.inventoryPort = port;
+  }
+
+  registerDeposits(port: DepositPaymentPort): void {
+    this.depositPort = port;
+  }
+
+  deposits(): DepositPaymentPort {
+    if (!this.depositPort) throw unavailable('Online deposits');
+    return this.depositPort;
   }
 
   /** Null when inventory is not loaded: sales then take no stock (services still sell). */

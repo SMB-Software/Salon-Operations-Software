@@ -45,6 +45,7 @@ import {
 } from '../api/use-sales';
 import { useLoyaltyAccount, useLoyaltyProgram } from '@/features/loyalty/api/use-loyalty';
 import { discountRows } from '../lib/invoice';
+import { useUsableDeposits } from '@/features/online-booking/api/use-online-booking';
 import { PaymentDialog } from './payment-dialog';
 import { formatVoucherCode, InvoiceStatusBadge } from './sales-badges';
 
@@ -67,6 +68,8 @@ export function InvoiceDetail({ id }: { id: string }) {
   const account = useLoyaltyAccount(invoice.data?.customer?.id ?? null, {
     enabled: Boolean(paying) && program.data?.isEnabled === true,
   });
+  // Paid online deposits pay only for the invoice's client (Phase 9).
+  const deposits = useUsableDeposits(invoice.data?.customer?.id ?? null, Boolean(paying));
   const points =
     program.data?.isEnabled && account.data
       ? {
@@ -300,6 +303,7 @@ export function InvoiceDetail({ id }: { id: string }) {
           due={inv.balanceDue}
           methods={settings.data.paymentMethods}
           points={points}
+          deposits={deposits.data ?? null}
           pending={addPayments.isPending}
           error={payError}
           onSubmit={(payments) =>
@@ -458,7 +462,7 @@ function RefundDialog({
   );
   // Vouchers and points are not paid back in kind: refund with money.
   const outMethods = methods.filter(
-    (m) => m.type !== 'GIFT_VOUCHER' && m.type !== 'LOYALTY_POINTS',
+    (m) => m.type !== 'GIFT_VOUCHER' && m.type !== 'LOYALTY_POINTS' && m.type !== 'ONLINE_DEPOSIT',
   );
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   /** Product lines: units back on the shelf (empty: none come back). */

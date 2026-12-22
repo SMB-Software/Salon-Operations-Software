@@ -27,6 +27,7 @@ import { MailModule } from './modules/mail/mail.module.js';
 import { MarketingModule } from './modules/marketing/marketing.module.js';
 import { MembershipsModule } from './modules/memberships/memberships.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
+import { OnlineBookingModule } from './modules/online-booking/online-booking.module.js';
 import { PackagesModule } from './modules/packages/packages.module.js';
 import { PayrollModule } from './modules/payroll/payroll.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
@@ -37,6 +38,7 @@ import { ServicesModule } from './modules/services/services.module.js';
 import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
 import { TenantsModule } from './modules/tenants/tenants.module.js';
 import { UsersModule } from './modules/users/users.module.js';
+import { WaitlistModule } from './modules/waitlist/waitlist.module.js';
 
 @Module({
   imports: [
@@ -94,6 +96,9 @@ import { UsersModule } from './modules/users/users.module.js';
     NotificationsModule,
     MarketingModule,
     HealthModule,
+    // Phase 9: online booking, deposits, waitlist
+    OnlineBookingModule,
+    WaitlistModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

@@ -277,6 +277,15 @@ export const PERMISSION_CATALOG = [
     scope: 'TENANT',
     description: 'Create client segments and campaigns; send, schedule and cancel campaigns',
   },
+
+  // Tenant scope — Phase 9 online booking (the waitlist uses the appointments
+  // permissions; online deposits are seen with sales.view, refunded with sales.refund).
+  {
+    key: 'online-booking.manage',
+    scope: 'TENANT',
+    description:
+      'Turn online booking on or off and set its rules: services offered, booking window, deposits',
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

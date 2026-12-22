@@ -315,6 +315,37 @@ Migration `20261226120000_phase8_automation_integrations`. Nine tenant tables wi
 | customer_segments   | `UNIQUE (tenant_id, lower(name))`                                                                                                                             | Names                                            |
 | campaigns           | `(tenant_id, created_at)`, `(status, scheduled_at)`                                                                                                           | Lists, due campaigns                             |
 
+## Phase 9 schema: online booking, deposits, waitlist
+
+Migration `20261227120000_phase9_online_booking`. Five tenant tables with the RLS `tenant_isolation` policy and narrow grants (bookings, deposits and waitlist entries are never deleted), a column and a method type on `payments`, two staff-notice kinds, and the `online-booking.manage` permission with its grant to Business Admin.
+
+| Table                     | Purpose                                                                                                                                                                                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `online_booking_settings` | One row per business (online booking off until saved): on/off, lead time (0–10 080 min), horizon (1–365 days), online cancellation window (0–336 h), staff choice, deposit mode (`NONE`, `FIXED` amount, `PERCENT` 0–100] and value, hold time (10–120 min), welcome text and policy. |
+| `online_booking_services` | The services offered online (a set the settings replace).                                                                                                                                                                                                                             |
+| `online_bookings`         | A booking made online: its appointment (one each), client, branch, reference (8 characters without look-alikes), status `PENDING_PAYMENT` (with `hold_expires_at`) → `CONFIRMED` → `CANCELLED`, or `EXPIRED`.                                                                         |
+| `booking_deposits`        | The deposit of a booking: amount and currency (fixed), provider and its payment id, status `PENDING` → `PAID` (or `FAILED`, `EXPIRED`; `EXPIRED` → `PAID` for late payments) → `REFUNDED`, refunded amount and who recorded it.                                                       |
+| `waitlist_entries`        | A client waiting for a time on a date: service, optional staff member, optional window (minutes after local midnight), status `WAITING` → `OFFERED` → `BOOKED` (with the appointment), or `EXPIRED`, `CANCELLED`; source (desk or online).                                            |
+
+`payments` gains `booking_deposit_id`; `payment_method_type` gains `ONLINE_DEPOSIT`; `staff_notification_kind` gains `ONLINE_BOOKING` and `WAITLIST`.
+
+### Integrity rules (enforced in the database)
+
+- **The deposit ledger**: applied = Σ `ONLINE_DEPOSIT` payments − Σ their reversals. A deferred constraint trigger checks at commit that 0 ≤ applied, applied + refunded ≤ amount, and that nothing is applied from a deposit that was not paid.
+- A payment names a deposit exactly when its method type is `ONLINE_DEPOSIT`.
+- Deposits keep their amount, currency, booking, branch and provider; a provider payment id once recorded stays; refunds only grow; states move only forward (see above). Bookings keep their reference, appointment and branch; a pending booking has a hold time.
+- One open waitlist entry per client, service and day (partial unique index); `BOOKED` exactly when an appointment is named.
+- The system role reads only `id`, `tenant_id` and `status` of deposits (payment notices).
+
+### Indexes (Phase 9)
+
+| Table            | Index                                                                                                                    | Serves                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| online_bookings  | `UNIQUE (tenant_id, appointment_id)`, `UNIQUE (tenant_id, reference)`, `(tenant_id, status, hold_expires_at)`, by client | One booking per appointment, references, the hold sweep |
+| booking_deposits | `UNIQUE (tenant_id, online_booking_id)`, `(tenant_id, customer_id, status)`, `(tenant_id, status, created_at)`           | The till's deposits per client, lists                   |
+| payments         | `(tenant_id, booking_deposit_id)`                                                                                        | The ledger                                              |
+| waitlist_entries | `(tenant_id, branch_id, date, status)`, by client, partial unique open entry                                             | Offers when a time opens                                |
+
 ## Planned entities by phase
 
 Candidate entities from the brief, refined. Additions from the gap analysis are marked ★.

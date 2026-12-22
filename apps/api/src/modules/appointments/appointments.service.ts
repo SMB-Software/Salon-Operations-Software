@@ -305,53 +305,87 @@ export class AppointmentsService implements OnModuleInit {
   // ---------------------------------------------------------------------------
 
   async create(dto: CreateAppointmentDto): Promise<AppointmentResponseDto> {
-    const principal = RequestContext.requirePrincipal();
-    const result = await this.prisma.withCurrentTenant(async (tx) => {
-      const tenantId = RequestContext.requireTenantId();
-      const branch = await this.branches.requireAccessible(tx, dto.branchId);
-      RequestContext.assertBranchAccess(branch.id);
-      if (branch.status !== 'ACTIVE') {
-        throw businessRule('BRANCH_INACTIVE', 'This branch is closed for bookings');
-      }
-      const who = await this.resolveCustomer(tx, dto.customerId ?? null, dto.guestName ?? null);
-      const lines = await this.planLines(tx, branch, dto.items, dto.allowOutsideAvailability);
-      const source = dto.source ?? 'FRONT_DESK';
-      const walkIn = source === 'WALK_IN';
-      const status: AppointmentStatus = walkIn ? 'CHECKED_IN' : 'BOOKED';
+    RequestContext.requirePrincipal();
+    const result = await this.prisma.withCurrentTenant((tx) => this.book(tx, dto));
+    result.emit();
+    return toAppointmentDto(result.row);
+  }
 
-      const appointment = await tx.appointment.create({
-        data: {
-          tenantId,
-          branchId: branch.id,
-          ...who,
-          source,
-          status,
-          checkedInAt: walkIn ? new Date() : null,
-          ...bounds(lines),
-          notes: dto.notes ?? null,
-          createdById: principal.userId,
-        },
-      });
-      await this.insertLines(tx, appointment.id, lines);
-      await this.recordStatus(tx, appointment.id, null, status, walkIn ? 'Walk-in' : null);
-      await this.audit.record(tx, {
-        action: 'appointment.booked',
-        entityType: 'appointment',
-        entityId: appointment.id,
-        after: {
-          branchId: branch.id,
-          customerId: who.customerId,
-          status,
-          lines: lines.map(lineSnapshot),
-        },
-        metadata: dto.allowOutsideAvailability ? { allowOutsideAvailability: true } : null,
-      });
-      const booked = await this.find(tx, appointment.id);
-      await this.publish(tx, APPOINTMENT_EVENTS.booked, booked);
-      return booked;
+  /**
+   * Books inside the caller's transaction (the front desk through `create`;
+   * online booking and the waitlist with their own records in the same
+   * transaction). Call `emit` once it commits. With `publish: false` the
+   * `appointment.booked` event is not written yet (an online booking awaiting
+   * its deposit is not confirmed to the client); `publishBooked` writes it later.
+   */
+  async book(
+    tx: Tx,
+    dto: CreateAppointmentDto,
+    options: { publish?: boolean } = {},
+  ): Promise<{ row: AppointmentRow; emit: () => void }> {
+    const tenantId = RequestContext.requireTenantId();
+    const branch = await this.branches.requireAccessible(tx, dto.branchId);
+    RequestContext.assertBranchAccess(branch.id);
+    if (branch.status !== 'ACTIVE') {
+      throw businessRule('BRANCH_INACTIVE', 'This branch is closed for bookings');
+    }
+    const who = await this.resolveCustomer(tx, dto.customerId ?? null, dto.guestName ?? null);
+    const lines = await this.planLines(tx, branch, dto.items, dto.allowOutsideAvailability);
+    const source = dto.source ?? 'FRONT_DESK';
+    const walkIn = source === 'WALK_IN';
+    const status: AppointmentStatus = walkIn ? 'CHECKED_IN' : 'BOOKED';
+
+    const appointment = await tx.appointment.create({
+      data: {
+        tenantId,
+        branchId: branch.id,
+        ...who,
+        source,
+        status,
+        checkedInAt: walkIn ? new Date() : null,
+        ...bounds(lines),
+        notes: dto.notes ?? null,
+        createdById: RequestContext.actor().userId,
+      },
     });
-    this.emit(APPOINTMENT_EVENTS.booked, result);
-    return toAppointmentDto(result);
+    await this.insertLines(tx, appointment.id, lines);
+    await this.recordStatus(
+      tx,
+      appointment.id,
+      null,
+      status,
+      walkIn ? 'Walk-in' : source === 'ONLINE' ? 'Booked online' : null,
+    );
+    await this.audit.record(tx, {
+      action: 'appointment.booked',
+      entityType: 'appointment',
+      entityId: appointment.id,
+      after: {
+        branchId: branch.id,
+        customerId: who.customerId,
+        status,
+        source,
+        lines: lines.map(lineSnapshot),
+      },
+      metadata: dto.allowOutsideAvailability ? { allowOutsideAvailability: true } : null,
+    });
+    const booked = await this.find(tx, appointment.id);
+    if (options.publish !== false) await this.publish(tx, APPOINTMENT_EVENTS.booked, booked);
+    return { row: booked, emit: () => this.emit(APPOINTMENT_EVENTS.booked, booked) };
+  }
+
+  /**
+   * Writes the `appointment.booked` event of a booking made with
+   * `publish: false`, once it is confirmed (an online deposit was paid), so
+   * the confirmation goes out then. Nothing if it no longer stands.
+   */
+  async publishBooked(tx: Tx, tenantId: string, appointmentId: string): Promise<void> {
+    const row = await tx.appointment.findFirst({
+      where: { tenantId, id: appointmentId },
+      include: APPOINTMENT_INCLUDE,
+    });
+    if (!row || !['BOOKED', 'CONFIRMED'].includes(row.status)) return;
+    await this.publish(tx, APPOINTMENT_EVENTS.booked, row);
   }
 
   async update(id: string, dto: UpdateAppointmentDto): Promise<AppointmentResponseDto> {
@@ -497,8 +531,29 @@ export class AppointmentsService implements OnModuleInit {
     to: AppointmentStatus,
     reason?: string | null,
   ): Promise<AppointmentResponseDto> {
+    const result = await this.prisma.withCurrentTenant((tx) =>
+      this.transitionIn(tx, id, to, reason),
+    );
+    result.emit();
+    return toAppointmentDto(result.row);
+  }
+
+  /**
+   * Moves an appointment along its status flow inside the caller's
+   * transaction; call `emit` once it commits. With `publish: false` a
+   * cancellation writes no `appointment.cancelled` event: an online booking
+   * whose deposit never came was not confirmed, so the client is not told it
+   * was cancelled.
+   */
+  async transitionIn(
+    tx: Tx,
+    id: string,
+    to: AppointmentStatus,
+    reason?: string | null,
+    options: { publish?: boolean } = {},
+  ): Promise<{ row: AppointmentRow; emit: () => void }> {
     let from: AppointmentStatus | null = null;
-    const result = await this.prisma.withCurrentTenant(async (tx) => {
+    const result = await (async () => {
       const current = await this.lock(tx, id);
       if (current.status === to) return current; // repeated click: nothing to do
       if (!canTransition(current.status, to)) {
@@ -546,14 +601,19 @@ export class AppointmentsService implements OnModuleInit {
         metadata: reason ? { reason } : null,
       });
       const after = await this.find(tx, id);
-      if (to === 'CANCELLED') await this.publish(tx, APPOINTMENT_EVENTS.cancelled, after);
+      if (to === 'CANCELLED' && options.publish !== false) {
+        await this.publish(tx, APPOINTMENT_EVENTS.cancelled, after);
+      }
       return after;
-    });
-    if (from) {
-      this.emit(APPOINTMENT_EVENTS.statusChanged, result, from);
-      if (to === 'CANCELLED') this.emit(APPOINTMENT_EVENTS.cancelled, result, from);
-    }
-    return toAppointmentDto(result);
+    })();
+    return {
+      row: result,
+      emit: () => {
+        if (!from) return;
+        this.emit(APPOINTMENT_EVENTS.statusChanged, result, from);
+        if (to === 'CANCELLED') this.emit(APPOINTMENT_EVENTS.cancelled, result, from);
+      },
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -811,7 +871,10 @@ export class AppointmentsService implements OnModuleInit {
       tenantId: RequestContext.requireTenantId(),
       ...(allowed ? { branchId: { in: [...allowed] } } : {}),
     };
-    if (RequestContext.hasPermission('appointments.view')) return base;
+    // A service principal (the public booking page) acts on the business's own bookings.
+    if (RequestContext.hasPermission('appointments.view') || RequestContext.principal()?.service) {
+      return base;
+    }
     const me = await this.employees.findByUser(tx, RequestContext.requirePrincipal().userId);
     return { ...base, lines: { some: { employeeId: me?.id ?? NO_ONE } } };
   }
@@ -851,7 +914,7 @@ export class AppointmentsService implements OnModuleInit {
     toStatus: AppointmentStatus,
     reason: string | null,
   ): Promise<void> {
-    const principal = RequestContext.requirePrincipal();
+    const actor = RequestContext.actor();
     await tx.appointmentStatusHistory.create({
       data: {
         tenantId: RequestContext.requireTenantId(),
@@ -859,8 +922,8 @@ export class AppointmentsService implements OnModuleInit {
         fromStatus,
         toStatus,
         reason,
-        changedById: principal.userId,
-        changedByName: principal.fullName,
+        changedById: actor.userId,
+        changedByName: actor.name,
       },
     });
   }
@@ -896,7 +959,7 @@ export class AppointmentsService implements OnModuleInit {
       startsAt: row.startsAt.toISOString(),
       status: row.status,
       ...(fromStatus ? { fromStatus } : {}),
-      actorUserId: RequestContext.principal()?.userId ?? null,
+      actorUserId: RequestContext.actor().userId,
     };
     this.events.emit(event, payload);
   }

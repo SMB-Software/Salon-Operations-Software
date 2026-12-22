@@ -23,7 +23,8 @@ export interface Till {
  * Money in and out of invoices (BR-S4), inside the caller's transaction.
  * Split payments are several rows; partial payments leave a balance due.
  * Cash goes through the open cash drawer session, gift vouchers through their
- * ledger, loyalty points through the client's points ledger (Phase 5). Rows
+ * ledger, loyalty points through the client's points ledger (Phase 5), online
+ * deposits through the deposit they name (Phase 9). Rows
  * are never changed afterwards: a void writes reversing refunds.
  */
 @Injectable()
@@ -71,6 +72,13 @@ export class PaymentsService {
           throw businessRule('TENDERED_TOO_LOW', 'The cash handed over is less than the amount');
         }
       }
+      if (method.type === 'ONLINE_DEPOSIT') {
+        await this.ports.deposits().lockForUse(tx, {
+          bookingDepositId: input.bookingDepositId,
+          customerId: invoice.customerId,
+          amount: amount.toFixed(2),
+        });
+      }
       const voucher =
         method.type === 'GIFT_VOUCHER'
           ? await this.vouchers.lockForRedemption(
@@ -95,6 +103,7 @@ export class PaymentsService {
           changeAmount: tendered ? tendered.minus(amount) : null,
           reference: input.reference ?? null,
           giftVoucherId: voucher?.id ?? null,
+          bookingDepositId: method.type === 'ONLINE_DEPOSIT' ? input.bookingDepositId! : null,
           cashDrawerSessionId: method.type === 'CASH' ? cashSession : null,
           businessDate: dateColumn(businessDate),
           receivedById: principal.userId,
@@ -142,11 +151,13 @@ export class PaymentsService {
   ): Promise<void> {
     const methods = await this.methods(tx, inputs);
     if (
-      [...methods.values()].some((m) => m.type === 'GIFT_VOUCHER' || m.type === 'LOYALTY_POINTS')
+      [...methods.values()].some((m) =>
+        ['GIFT_VOUCHER', 'LOYALTY_POINTS', 'ONLINE_DEPOSIT'].includes(m.type),
+      )
     ) {
       throw businessRule(
         'REFUND_METHOD_NOT_ALLOWED',
-        'Refunds go back in cash, by card or by transfer, not onto a gift voucher or as points',
+        'Refunds go back in cash, by card or by transfer, not onto a gift voucher, as points or as a deposit',
       );
     }
     const cashSession = [...methods.values()].some((m) => m.type === 'CASH')
@@ -210,6 +221,8 @@ export class PaymentsService {
           amount: payment.amount,
           reference: payment.reference,
           giftVoucherId: payment.giftVoucherId,
+          // A voided deposit payment gives the deposit back: the ledger nets it out.
+          bookingDepositId: payment.bookingDepositId,
           cashDrawerSessionId: payment.methodType === 'CASH' ? cashSession : null,
           businessDate,
           receivedById: principal.userId,

@@ -37,6 +37,7 @@ export const METHOD_TYPE_LABEL: Record<PaymentMethodType, string> = {
   BANK_TRANSFER: 'Bank transfer',
   GIFT_VOUCHER: 'Gift voucher',
   LOYALTY_POINTS: 'Loyalty points',
+  ONLINE_DEPOSIT: 'Online deposit',
   OTHER: 'Other',
 };
 

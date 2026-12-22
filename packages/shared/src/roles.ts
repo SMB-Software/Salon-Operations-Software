@@ -133,6 +133,14 @@ const MESSAGING_SETUP = [
   'marketing.manage',
 ] as const satisfies readonly PermissionKey[];
 
+/**
+ * Phase 9: the public booking page and its deposits. What clients may book
+ * and what they pay up front is the business's call, so it stays with
+ * administrators. Bookings made online, the waitlist and deposits at the
+ * till need nothing new: the front desk's appointment and sales permissions.
+ */
+const ONLINE_BOOKING_SETUP = ['online-booking.manage'] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -177,6 +185,7 @@ export const SYSTEM_TENANT_ROLES = [
       ...FINANCIAL_REPORTS,
       ...MESSAGE_LOG,
       ...MESSAGING_SETUP,
+      ...ONLINE_BOOKING_SETUP,
     ],
     allBranchesByDefault: true,
   },

@@ -116,4 +116,34 @@ describe('validateEnv', () => {
       );
     });
   });
+
+  describe('online booking deposits (Phase 9)', () => {
+    it('takes no deposits unless a payment provider is configured', () => {
+      expect(validateEnv(base).PAYMENT_GATEWAY_DRIVER).toBe('none');
+      expect(validateEnv(base).PAYHERE_SANDBOX).toBe(true);
+    });
+
+    it('refuses the test provider in production', () => {
+      expect(() => validateEnv({ ...production, PAYMENT_GATEWAY_DRIVER: 'test' })).toThrow(
+        /PAYMENT_GATEWAY_DRIVER/,
+      );
+      expect(validateEnv({ ...base, PAYMENT_GATEWAY_DRIVER: 'test' }).PAYMENT_GATEWAY_DRIVER).toBe(
+        'test',
+      );
+    });
+
+    it('needs the merchant id and secret for PayHere', () => {
+      expect(() => validateEnv({ ...base, PAYMENT_GATEWAY_DRIVER: 'payhere' })).toThrow(
+        /PAYHERE_MERCHANT_ID/,
+      );
+      const env = validateEnv({
+        ...production,
+        PAYMENT_GATEWAY_DRIVER: 'payhere',
+        PAYHERE_MERCHANT_ID: '1211149',
+        PAYHERE_MERCHANT_SECRET: 'merchant-secret',
+        PAYHERE_SANDBOX: 'false',
+      });
+      expect(env.PAYHERE_SANDBOX).toBe(false);
+    });
+  });
 });

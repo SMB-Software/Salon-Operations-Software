@@ -1,7 +1,9 @@
 'use client';
 
 import {
+  type BookingDeposit,
   compareMoney,
+  formatBookingReference,
   isMoney,
   maxPointsPayment,
   type PaymentMethod,
@@ -36,6 +38,7 @@ interface Row {
   tendered: string;
   reference: string;
   voucherCode: string;
+  depositId: string;
 }
 
 const ZERO = '0.00';
@@ -51,6 +54,7 @@ export function PaymentDialog({
   due,
   methods: allMethods,
   points = null,
+  deposits = null,
   pending,
   error,
   allowPartial = true,
@@ -63,6 +67,8 @@ export function PaymentDialog({
   methods: readonly PaymentMethod[];
   /** The client's points; without it the points method is not offered. */
   points?: PointsContext | null;
+  /** The client's paid online deposits with something left; without any the method is not offered. */
+  deposits?: readonly BookingDeposit[] | null;
   pending: boolean;
   error: string | null;
   allowPartial?: boolean;
@@ -71,7 +77,12 @@ export function PaymentDialog({
 }) {
   const ctx = useFormatContext();
   const fmt = (amount: string) => formatMoney(amount, ctx);
-  const methods = allMethods.filter((m) => m.type !== 'LOYALTY_POINTS' || points);
+  const methods = allMethods.filter(
+    (m) =>
+      (m.type !== 'LOYALTY_POINTS' || points) &&
+      (m.type !== 'ONLINE_DEPOSIT' || (deposits && deposits.length > 0)),
+  );
+  const depositOf = (row: Row) => deposits?.find((d) => d.id === row.depositId);
   const preferred = methods.find((m) => m.type === 'CASH') ?? methods[0];
   // Nothing to collect (a zero total): no payment rows, the sale just completes.
   const [rows, setRows] = useState<Row[]>(
@@ -84,6 +95,7 @@ export function PaymentDialog({
             tendered: '',
             reference: '',
             voucherCode: '',
+            depositId: '',
           },
         ]
       : [],
@@ -112,6 +124,16 @@ export function PaymentDialog({
       }
       if (pointsUsed > points.balance) return `The client has ${points.balance} points`;
     }
+    if (method.type === 'ONLINE_DEPOSIT') {
+      const deposit = depositOf(row);
+      if (!deposit) return 'Choose the deposit';
+      const fromIt = sumMoney(
+        rows.filter((r) => r.depositId === deposit.id).map((r) => money(r.amount)),
+      );
+      if (compareMoney(fromIt, deposit.remaining) > 0) {
+        return `Only ${fmt(deposit.remaining)} is left of this deposit`;
+      }
+    }
     if (method.type === 'CASH' && row.tendered) {
       if (!isMoney(row.tendered)) return 'Enter the cash handed over';
       if (compareMoney(row.tendered, row.amount) < 0) return 'Less cash than the amount';
@@ -138,6 +160,7 @@ export function PaymentDialog({
         tendered: '',
         reference: '',
         voucherCode: '',
+        depositId: '',
       },
     ]);
 
@@ -151,13 +174,14 @@ export function PaymentDialog({
           methodId: row.methodId,
           amount: row.amount,
           ...(method.type === 'CASH' && row.tendered ? { tenderedAmount: row.tendered } : {}),
-          ...(!['CASH', 'GIFT_VOUCHER', 'LOYALTY_POINTS'].includes(method.type) &&
+          ...(!['CASH', 'GIFT_VOUCHER', 'LOYALTY_POINTS', 'ONLINE_DEPOSIT'].includes(method.type) &&
           row.reference.trim()
             ? { reference: row.reference.trim() }
             : {}),
           ...(method.type === 'GIFT_VOUCHER'
             ? { giftVoucherCode: row.voucherCode.replace(/[\s-]/g, '').toUpperCase() }
             : {}),
+          ...(method.type === 'ONLINE_DEPOSIT' ? { bookingDepositId: row.depositId } : {}),
         };
       }),
     );
@@ -192,7 +216,23 @@ export function PaymentDialog({
                     <NativeSelect
                       id={`${id}-method`}
                       value={row.methodId}
-                      onChange={(e) => update(row.key, { methodId: e.target.value })}
+                      onChange={(e) => {
+                        const next = methods.find((m) => m.id === e.target.value);
+                        const first = next?.type === 'ONLINE_DEPOSIT' ? deposits?.[0] : undefined;
+                        update(row.key, {
+                          methodId: e.target.value,
+                          ...(first
+                            ? {
+                                depositId: first.id,
+                                amount:
+                                  isMoney(row.amount) &&
+                                  compareMoney(row.amount, first.remaining) > 0
+                                    ? first.remaining
+                                    : row.amount,
+                              }
+                            : {}),
+                        });
+                      }}
                     >
                       {methods.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -284,18 +324,37 @@ export function PaymentDialog({
                     </Button>
                   </div>
                 )}
-                {method && !['CASH', 'GIFT_VOUCHER', 'LOYALTY_POINTS'].includes(method.type) && (
+                {method?.type === 'ONLINE_DEPOSIT' && deposits && (
                   <div className="space-y-1.5">
-                    <Label htmlFor={`${id}-reference`}>Reference (optional)</Label>
-                    <Input
-                      id={`${id}-reference`}
-                      maxLength={100}
-                      placeholder="Approval code or transfer reference"
-                      value={row.reference}
-                      onChange={(e) => update(row.key, { reference: e.target.value })}
-                    />
+                    <Label htmlFor={`${id}-deposit`}>Deposit</Label>
+                    <NativeSelect
+                      id={`${id}-deposit`}
+                      value={row.depositId}
+                      onChange={(e) => update(row.key, { depositId: e.target.value })}
+                    >
+                      {deposits.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {formatBookingReference(d.reference)} · {fmt(d.remaining)} left
+                        </option>
+                      ))}
+                    </NativeSelect>
                   </div>
                 )}
+                {method &&
+                  !['CASH', 'GIFT_VOUCHER', 'LOYALTY_POINTS', 'ONLINE_DEPOSIT'].includes(
+                    method.type,
+                  ) && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`${id}-reference`}>Reference (optional)</Label>
+                      <Input
+                        id={`${id}-reference`}
+                        maxLength={100}
+                        placeholder="Approval code or transfer reference"
+                        value={row.reference}
+                        onChange={(e) => update(row.key, { reference: e.target.value })}
+                      />
+                    </div>
+                  )}
                 {rowProblems[index] && row.amount !== '' && (
                   <p className="text-sm text-destructive">{rowProblems[index]}</p>
                 )}

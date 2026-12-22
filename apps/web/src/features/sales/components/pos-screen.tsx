@@ -71,6 +71,7 @@ import {
   toCheckoutItems,
   withSession,
 } from '../lib/cart';
+import { useUsableDeposits } from '@/features/online-booking/api/use-online-booking';
 import { PaymentDialog } from './payment-dialog';
 import { BenefitsForSale, ClientBenefitsPanel, useClientBenefits } from './pos-benefits';
 import { formatVoucherCode } from './sales-badges';
@@ -107,6 +108,8 @@ export function PosScreen() {
   const [loadedRequest, setLoadedRequest] = useState<string | null>(null);
 
   const benefits = useClientBenefits(client?.id ?? null);
+  // The client's paid online deposits (Phase 9), offered as a payment method.
+  const deposits = useUsableDeposits(client?.id ?? null, Boolean(paying));
   const memberRate = benefits.membership?.discountRate ?? null;
   const pricing = useMemo(
     () => (settings.data ? priceCart(cart, settings.data, memberRate) : null),
@@ -391,6 +394,7 @@ export function PosScreen() {
           due={toCollect}
           methods={settings.data.paymentMethods}
           points={benefits.points}
+          deposits={deposits.data ?? null}
           pending={checkout.isPending}
           error={failure}
           onSubmit={charge}

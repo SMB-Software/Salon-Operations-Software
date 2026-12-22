@@ -1,7 +1,7 @@
 'use client';
 
 import type { PermissionKey } from '@salon/shared';
-import { Gift, Landmark, ReceiptText } from 'lucide-react';
+import { Gift, Globe, Landmark, ReceiptText } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -21,6 +21,8 @@ const sections: {
     permission: ['cash-drawer.manage', 'sales.view'],
   },
   { href: '/sales/gift-vouchers', title: 'Gift vouchers', icon: Gift, permission: ['sales.view'] },
+  // Deposits clients paid when booking online (Phase 9).
+  { href: '/sales/deposits', title: 'Online deposits', icon: Globe, permission: ['sales.view'] },
 ];
 
 /** Sales sections the user may open (UI convenience; the API enforces access). */

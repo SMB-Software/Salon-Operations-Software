@@ -49,6 +49,21 @@ export interface MessagingProfile {
   reminders: ChannelConsent;
 }
 
+/** Who a client said they were on the public booking page (Phase 9). */
+export interface SelfIdentifiedClient {
+  fullName: string;
+  /** As typed; normalised to E.164 for the business's country. */
+  phone: string;
+  email: string | null;
+  /** Consent given on the form: added to a profile, never taken away. */
+  reminders: ChannelConsent;
+  marketing: ChannelConsent;
+  preferredLocale: string | null;
+}
+
+const sameName = (a: string, b: string) =>
+  a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
+
 /** Fields copied from the duplicate when the kept profile has no value. */
 const FILLABLE = [
   'phone',
@@ -411,6 +426,95 @@ export class CustomersService {
       metadata: { source, channel },
     });
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Online booking (Phase 9): the client identifies themselves, unauthenticated
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The profile of a client who booked on the public page: the live profile
+   * with the same phone number and name, or a new one. Phone numbers are
+   * shared in families, so a number alone never picks a profile, and nothing
+   * about an existing profile is shown to the client. Consent ticked on the
+   * form is added (it is the client's own request); consent is never taken
+   * away from here, and an email is filled in only when the profile has none.
+   * 422 INVALID_PHONE for a number that isn't one.
+   */
+  async identifyOnlineClient(
+    tx: Tx,
+    client: SelfIdentifiedClient,
+  ): Promise<{ customer: Customer; created: boolean }> {
+    const tenantId = RequestContext.requireTenantId();
+    const phone = normalizePhone(client.phone, RequestContext.requireTenantRegion().countryCode);
+    if (!phone) throw businessRule('INVALID_PHONE', 'Enter a valid mobile number');
+    const email = client.email?.trim().toLowerCase() || null;
+    const candidates = await tx.customer.findMany({
+      where: { tenantId, phone, deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+    });
+    const match = candidates.find((c) => sameName(c.fullName, client.fullName));
+    const consent = {
+      remindersSms: client.reminders.sms,
+      remindersWhatsapp: client.reminders.whatsapp,
+      remindersEmail: client.reminders.email && Boolean(email),
+      marketingSms: client.marketing.sms,
+      marketingWhatsapp: client.marketing.whatsapp,
+      marketingEmail: client.marketing.email && Boolean(email),
+    };
+    const anyConsent = Object.values(consent).some(Boolean);
+
+    if (!match) {
+      const customer = await tx.customer.create({
+        data: {
+          tenantId,
+          fullName: client.fullName.trim().replace(/\s+/g, ' '),
+          phone,
+          email,
+          preferredLocale: client.preferredLocale,
+          ...consent,
+          consentUpdatedAt: anyConsent ? new Date() : null,
+          createdById: null,
+        },
+      });
+      await this.audit.record(tx, {
+        action: 'customer.created',
+        entityType: 'customer',
+        entityId: customer.id,
+        after: { fullName: customer.fullName, phone: customer.phone, ...consent },
+        metadata: { source: 'online-booking' },
+      });
+      return { customer, created: true };
+    }
+
+    // Only switch on what the client ticked and the profile doesn't have yet.
+    const added = Object.fromEntries(
+      Object.entries(consent).filter(([key, on]) => on && !match[key as keyof typeof consent]),
+    ) as Partial<typeof consent>;
+    const fillEmail = email && !match.email ? { email } : {};
+    if (!Object.keys(added).length && !Object.keys(fillEmail).length) {
+      return { customer: match, created: false };
+    }
+    const customer = await tx.customer.update({
+      where: { id: match.id },
+      data: {
+        ...added,
+        ...fillEmail,
+        ...(Object.keys(added).length ? { consentUpdatedAt: new Date() } : {}),
+      },
+    });
+    await this.audit.record(tx, {
+      action: Object.keys(added).length ? 'customer.consent-changed' : 'customer.updated',
+      entityType: 'customer',
+      entityId: match.id,
+      before: {
+        ...Object.fromEntries(Object.keys(added).map((k) => [k, false])),
+        ...(fillEmail.email ? { email: null } : {}),
+      },
+      after: { ...added, ...fillEmail },
+      metadata: { source: 'online-booking' },
+    });
+    return { customer, created: false };
   }
 
   /** Name, email or phone. Phone matches ignore formatting and the trunk "0". */

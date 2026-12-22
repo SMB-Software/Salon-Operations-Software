@@ -1,4 +1,4 @@
-import type { PaymentMethod } from '@salon/shared';
+import type { BookingDeposit, PaymentMethod } from '@salon/shared';
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/render';
@@ -100,6 +100,73 @@ describe('PaymentDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith([
       { methodId: 'pts', amount: '120.00' },
       { methodId: 'card', amount: '3125.00' },
+    ]);
+  });
+
+  it('offers an online deposit only with one, capped at what is left of it', () => {
+    const withDeposit: PaymentMethod[] = [
+      ...methods,
+      { id: 'dep', name: 'Online deposit', type: 'ONLINE_DEPOSIT', isActive: true, sortOrder: 9 },
+    ];
+    const deposit: BookingDeposit = {
+      id: 'deposit-1',
+      onlineBookingId: 'ob-1',
+      reference: 'ABCD2345',
+      appointmentId: 'appt-1',
+      appointmentStartsAt: '2026-12-30T04:30:00.000Z',
+      branchId: 'branch-1',
+      customer: { id: 'c-1', fullName: 'Kasuni', phone: null },
+      amount: '600.00',
+      applied: '0.00',
+      refunded: '0.00',
+      remaining: '600.00',
+      currencyCode: 'LKR',
+      status: 'PAID',
+      provider: 'test',
+      providerPaymentId: null,
+      paidAt: '2026-12-22T04:30:00.000Z',
+      refundedAt: null,
+      refundReference: null,
+      createdAt: '2026-12-22T04:00:00.000Z',
+    };
+    const onSubmit = vi.fn();
+    const { unmount } = renderWithProviders(
+      <PaymentDialog
+        title="Sale"
+        due="3245.00"
+        methods={withDeposit}
+        pending={false}
+        error={null}
+        onSubmit={onSubmit}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole('option', { name: 'Online deposit' })).not.toBeInTheDocument();
+    unmount();
+
+    renderWithProviders(
+      <PaymentDialog
+        title="Sale"
+        due="3245.00"
+        methods={withDeposit}
+        deposits={[deposit]}
+        pending={false}
+        error={null}
+        onSubmit={onSubmit}
+        onClose={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'dep' } });
+    expect(screen.getByLabelText('Amount')).toHaveValue('600.00');
+    expect(screen.getByLabelText('Deposit')).toHaveDisplayValue(/ABCD-2345/);
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '700' } });
+    expect(screen.getByText(/Only .* is left of this deposit/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '600' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Split payment' }));
+    fireEvent.click(screen.getByRole('button', { name: /Take/ }));
+    expect(onSubmit).toHaveBeenCalledWith([
+      { methodId: 'dep', amount: '600', bookingDepositId: 'deposit-1' },
+      { methodId: 'card', amount: '2645.00' },
     ]);
   });
 });

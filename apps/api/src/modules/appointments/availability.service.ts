@@ -45,70 +45,82 @@ export class AvailabilityService {
   ) {}
 
   search(query: AvailabilityQueryDto): Promise<AvailabilitySlotDto[]> {
-    return this.prisma.withCurrentTenant(async (tx) => {
-      const branch = await this.branches.requireAccessible(tx, query.branchId);
-      const timeZone = branch.effectiveTimezone;
-      const opening = await this.schedule.openingTimes(tx, branch.id, query.date, query.date);
-      const open = openWindows(opening, query.date);
-      if (!open.length) return [];
+    return this.prisma.withCurrentTenant((tx) => this.slots(tx, query));
+  }
 
-      const catalogue = await this.services.forBooking(
-        tx,
-        branch.id,
-        query.items.map((i) => i.serviceId),
-      );
-      const staff = await this.employees.staffSchedule(tx, {
-        branchId: branch.id,
-        timeZone,
-        fromDate: query.date,
-        toDate: query.date,
-        bookableOnly: true,
-      });
-      const resources = await this.resources.activeAtBranch(tx, branch.id);
-      const day = localDayInterval(query.date, timeZone);
-      const busy = await this.busyLines(
-        tx,
-        day,
-        staff.map((s) => s.id),
-        resources.map((r) => r.id),
-      );
+  /**
+   * Start times for `query` inside the caller's transaction. `notBefore`
+   * (default now) is the earliest start: the public booking page passes its
+   * lead time.
+   */
+  async slots(
+    tx: Tx,
+    query: AvailabilityQueryDto,
+    options: { notBefore?: Date; limit?: number } = {},
+  ): Promise<AvailabilitySlotDto[]> {
+    const branch = await this.branches.requireAccessible(tx, query.branchId);
+    const timeZone = branch.effectiveTimezone;
+    const opening = await this.schedule.openingTimes(tx, branch.id, query.date, query.date);
+    const open = openWindows(opening, query.date);
+    if (!open.length) return [];
 
-      const slots = findSlots({
-        open,
-        stepMinutes: SLOT_STEP_MINUTES,
-        notBefore: new Date(),
-        staff: staff.map((s) => ({
-          id: s.id,
-          serviceIds: s.serviceIds,
-          working: s.days[0]?.working ?? [],
-          busy: busy.filter((b) => b.employeeId === s.id),
-        })),
-        resources: resources.map((r) => ({
-          id: r.id,
-          busy: busy.filter((b) => b.resourceId === r.id),
-        })),
-        items: query.items.map((item) => {
-          const service = catalogue.get(item.serviceId)!;
-          return {
-            serviceId: item.serviceId,
-            employeeId: item.employeeId ?? null,
-            durationMinutes: service.durationMinutes,
-            resourceIds: service.resourceIds,
-          };
-        }),
-      });
-      return slots.map((slot) => ({
-        startsAt: slot.start.toISOString(),
-        endsAt: slot.end.toISOString(),
-        items: slot.items.map((p) => ({
-          serviceId: p.serviceId,
-          employeeId: p.employeeId,
-          resourceId: p.resourceId,
-          startsAt: p.start.toISOString(),
-          endsAt: p.end.toISOString(),
-        })),
-      }));
+    const catalogue = await this.services.forBooking(
+      tx,
+      branch.id,
+      query.items.map((i) => i.serviceId),
+    );
+    const staff = await this.employees.staffSchedule(tx, {
+      branchId: branch.id,
+      timeZone,
+      fromDate: query.date,
+      toDate: query.date,
+      bookableOnly: true,
     });
+    const resources = await this.resources.activeAtBranch(tx, branch.id);
+    const day = localDayInterval(query.date, timeZone);
+    const busy = await this.busyLines(
+      tx,
+      day,
+      staff.map((s) => s.id),
+      resources.map((r) => r.id),
+    );
+
+    const slots = findSlots({
+      open,
+      stepMinutes: SLOT_STEP_MINUTES,
+      notBefore: options.notBefore ?? new Date(),
+      ...(options.limit ? { limit: options.limit } : {}),
+      staff: staff.map((s) => ({
+        id: s.id,
+        serviceIds: s.serviceIds,
+        working: s.days[0]?.working ?? [],
+        busy: busy.filter((b) => b.employeeId === s.id),
+      })),
+      resources: resources.map((r) => ({
+        id: r.id,
+        busy: busy.filter((b) => b.resourceId === r.id),
+      })),
+      items: query.items.map((item) => {
+        const service = catalogue.get(item.serviceId)!;
+        return {
+          serviceId: item.serviceId,
+          employeeId: item.employeeId ?? null,
+          durationMinutes: service.durationMinutes,
+          resourceIds: service.resourceIds,
+        };
+      }),
+    });
+    return slots.map((slot) => ({
+      startsAt: slot.start.toISOString(),
+      endsAt: slot.end.toISOString(),
+      items: slot.items.map((p) => ({
+        serviceId: p.serviceId,
+        employeeId: p.employeeId,
+        resourceId: p.resourceId,
+        startsAt: p.start.toISOString(),
+        endsAt: p.end.toISOString(),
+      })),
+    }));
   }
 
   /** Lines that block time for these people or resources (at any branch) within `range`. */

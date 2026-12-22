@@ -17,6 +17,6 @@ import { AvailabilityService } from './availability.service.js';
   imports: [BranchesModule, CustomersModule, EmployeesModule, ServicesModule],
   controllers: [AppointmentsController, CustomerVisitsController],
   providers: [AppointmentsService, AvailabilityService],
-  exports: [AppointmentsService],
+  exports: [AppointmentsService, AvailabilityService],
 })
 export class AppointmentsModule {}

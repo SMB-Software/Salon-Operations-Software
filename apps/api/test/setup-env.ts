@@ -38,3 +38,7 @@ process.env.WHATSAPP_APP_SECRET = 'e2e-whatsapp-app-secret';
 process.env.WHATSAPP_VERIFY_TOKEN = 'e2e-whatsapp-verify-token';
 process.env.SMS_WEBHOOK_SECRET = 'e2e-sms-webhook-secret-long-enough';
 process.env.MESSAGE_LINK_SECRET = 'e2e-message-link-secret-that-is-long-enough';
+// Phase 9: deposits go through the test gateway (a pretend checkout); the
+// client's booking links use a fixed key.
+process.env.PAYMENT_GATEWAY_DRIVER = 'test';
+process.env.BOOKING_LINK_SECRET = 'e2e-booking-link-secret-that-is-long-enough';

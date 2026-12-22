@@ -122,6 +122,8 @@ export const TEMPLATE_VARIABLES = [
   'services',
   'staff',
   'itemName',
+  /** A link for the client to act on (the booking page, Phase 9). */
+  'link',
 ] as const;
 export type TemplateVariable = (typeof TEMPLATE_VARIABLES)[number];
 export type TemplateValues = Partial<Record<TemplateVariable, string>>;
@@ -133,6 +135,7 @@ export const MESSAGE_EVENTS = [
   'appointment.reminder',
   'package.expiring',
   'membership.expiring',
+  'waitlist.slot-available',
 ] as const;
 export type MessageEvent = (typeof MESSAGE_EVENTS)[number];
 
@@ -168,6 +171,17 @@ const EXPIRY_VARIABLES = [
   'firstName',
 ] as const satisfies readonly TemplateVariable[];
 
+const WAITLIST_VARIABLES = [
+  'customerName',
+  'businessName',
+  'services',
+  'date',
+  'branchName',
+  'branchPhone',
+  'link',
+  'firstName',
+] as const satisfies readonly TemplateVariable[];
+
 export const MESSAGE_EVENT_DEFINITIONS: Record<MessageEvent, MessageEventDefinition> = {
   'appointment.confirmation': {
     label: 'Booking confirmation',
@@ -198,6 +212,12 @@ export const MESSAGE_EVENT_DEFINITIONS: Record<MessageEvent, MessageEventDefinit
     label: 'Membership ending',
     description: 'Sent a week before a membership ends.',
     variables: EXPIRY_VARIABLES,
+  },
+  'waitlist.slot-available': {
+    label: 'Waitlist: a time opened up',
+    description:
+      'Sent to clients on the waitlist for a day when a booking that day is cancelled and their service fits.',
+    variables: WAITLIST_VARIABLES,
   },
 };
 
@@ -361,6 +381,29 @@ export const DEFAULT_TEMPLATES: Record<MessageEvent, DefaultTemplates> = {
       subject: 'உங்கள் {{itemName}} உறுப்பினர் {{date}} அன்று முடிவடையும்',
       email:
         'வணக்கம் {{customerName}},\n\n{{businessName}} இல் உங்கள் {{itemName}} உறுப்பினர் {{date}} அன்று முடிவடையும்.\n\nபுதுப்பிக்க {{branchName}} க்கு வாருங்கள், அல்லது {{branchPhone}} ஐ அழைக்கவும்.',
+    },
+  },
+  'waitlist.slot-available': {
+    'en-LK': {
+      short:
+        'Good news {{firstName}}: a time for {{services}} opened up at {{businessName}} on {{date}}. Book now: {{link}} or call {{branchPhone}}.',
+      subject: 'A time opened up on {{date}}',
+      email:
+        'Hi {{customerName}},\n\nYou asked us to let you know if a time for {{services}} opened up on {{date}} at {{businessName}} ({{branchName}}). One just did.\n\nBook it here: {{link}}\nOr call us on {{branchPhone}}.\n\nTimes go to whoever books first.',
+    },
+    'si-LK': {
+      short:
+        'සුබ පුවතක් {{firstName}}: {{date}} දින {{businessName}} හි {{services}} සඳහා වේලාවක් ලැබී ඇත. දැන් වෙන්කරන්න: {{link}} හෝ {{branchPhone}} අමතන්න.',
+      subject: '{{date}} දින වේලාවක් ලැබී ඇත',
+      email:
+        'ආයුබෝවන් {{customerName}},\n\n{{date}} දින {{businessName}} ({{branchName}}) හි {{services}} සඳහා වේලාවක් ලැබුණහොත් දැනුම් දෙන ලෙස ඔබ ඉල්ලා සිටියා. දැන් එවැනි වේලාවක් ඇත.\n\nමෙතැනින් වෙන්කරන්න: {{link}}\nනැතහොත් {{branchPhone}} අමතන්න.\n\nමුලින්ම වෙන්කරන අයට වේලාව හිමි වේ.',
+    },
+    'ta-LK': {
+      short:
+        'நல்ல செய்தி {{firstName}}: {{date}} அன்று {{businessName}} இல் {{services}} க்கு ஒரு நேரம் கிடைத்துள்ளது. இப்போதே முன்பதிவு செய்யுங்கள்: {{link}} அல்லது {{branchPhone}} ஐ அழைக்கவும்.',
+      subject: '{{date}} அன்று ஒரு நேரம் கிடைத்துள்ளது',
+      email:
+        'வணக்கம் {{customerName}},\n\n{{date}} அன்று {{businessName}} ({{branchName}}) இல் {{services}} க்கு நேரம் கிடைத்தால் தெரிவிக்கும்படி கேட்டிருந்தீர்கள். இப்போது ஒன்று கிடைத்துள்ளது.\n\nஇங்கே முன்பதிவு செய்யுங்கள்: {{link}}\nஅல்லது {{branchPhone}} ஐ அழைக்கவும்.\n\nமுதலில் முன்பதிவு செய்பவருக்கே நேரம் கிடைக்கும்.',
     },
   },
 };
@@ -616,7 +659,13 @@ export interface Notification {
 // Staff inbox (in-app notifications)
 // -----------------------------------------------------------------------------
 
-export const STAFF_NOTIFICATION_KINDS = ['LOW_STOCK', 'CAMPAIGN_SENT', 'MESSAGES_FAILING'] as const;
+export const STAFF_NOTIFICATION_KINDS = [
+  'LOW_STOCK',
+  'CAMPAIGN_SENT',
+  'MESSAGES_FAILING',
+  'ONLINE_BOOKING',
+  'WAITLIST',
+] as const;
 export type StaffNotificationKind = (typeof STAFF_NOTIFICATION_KINDS)[number];
 
 export interface StaffNotification {

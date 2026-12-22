@@ -3,6 +3,7 @@
 import type { PermissionKey } from '@salon/shared';
 import {
   Building2,
+  CalendarCheck2,
   DatabaseBackup,
   History,
   MapPin,
@@ -25,6 +26,12 @@ const sections: { href: string; title: string; icon: typeof Users; permission: P
     title: 'Messages',
     icon: MessageSquareText,
     permission: 'notifications.manage',
+  },
+  {
+    href: '/settings/online-booking',
+    title: 'Online booking',
+    icon: CalendarCheck2,
+    permission: 'online-booking.manage',
   },
   { href: '/settings/team', title: 'Team', icon: Users, permission: 'users.view' },
   { href: '/settings/roles', title: 'Roles', icon: ShieldCheck, permission: 'roles.view' },
