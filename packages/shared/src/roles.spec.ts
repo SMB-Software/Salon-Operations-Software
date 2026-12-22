@@ -233,3 +233,39 @@ describe('Phase 7 role grants', () => {
     }
   });
 });
+
+describe('Phase 8 role grants', () => {
+  const grants = (key: string): readonly string[] => {
+    const role = SYSTEM_TENANT_ROLES.find((r) => r.key === key);
+    return role && role.permissions !== 'ALL' ? role.permissions : [];
+  };
+
+  it('lets the front desk and managers see whether messages went out', () => {
+    for (const role of ['business-admin', 'branch-manager', 'receptionist']) {
+      expect(grants(role), role).toContain('notifications.view');
+    }
+  });
+
+  it('leaves message settings, templates and campaigns to administrators', () => {
+    expect(grants('business-admin')).toEqual(
+      expect.arrayContaining(['notifications.manage', 'marketing.view', 'marketing.manage']),
+    );
+    for (const role of [
+      'branch-manager',
+      'receptionist',
+      'beautician',
+      'accountant',
+      'inventory-manager',
+    ]) {
+      expect(grants(role), role).not.toContain('notifications.manage');
+      expect(grants(role), role).not.toContain('marketing.manage');
+    }
+  });
+
+  it('keeps client messages away from beauticians, accountants and stores', () => {
+    for (const role of ['beautician', 'accountant', 'inventory-manager']) {
+      expect(grants(role), role).not.toContain('notifications.view');
+      expect(grants(role), role).not.toContain('marketing.view');
+    }
+  });
+});

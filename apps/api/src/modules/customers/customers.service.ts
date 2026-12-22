@@ -1,6 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { normalizePhone, phoneSearchDigits } from '@salon/shared';
+import {
+  CHANNEL_CONSENT_KEY,
+  type ChannelConsent,
+  type MessageChannel,
+  normalizePhone,
+  phoneSearchDigits,
+} from '@salon/shared';
 import { RequestContext } from '../../common/context/request-context.js';
 import { PaginatedResult } from '../../common/dto/pagination.dto.js';
 import { businessRule } from '../../common/errors/reasoned.exception.js';
@@ -29,6 +35,18 @@ type Tx = Prisma.TransactionClient;
 export interface CustomerMergeParticipant {
   /** Re-points rows from `sourceId` to `targetId`; returns how many moved. */
   reassignCustomer(tx: Tx, tenantId: string, sourceId: string, targetId: string): Promise<number>;
+}
+
+/** A client as the notifications module sees them. */
+export interface MessagingProfile {
+  id: string;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  preferredLocale: string | null;
+  deleted: boolean;
+  marketing: ChannelConsent;
+  reminders: ChannelConsent;
 }
 
 /** Fields copied from the duplicate when the kept profile has no value. */
@@ -90,7 +108,7 @@ export class CustomersService {
 
   create(dto: CreateCustomerDto): Promise<CustomerResponseDto> {
     return this.prisma.withCurrentTenant(async (tx) => {
-      const { consent, dateOfBirth, phone, ...fields } = dto;
+      const { consent, reminders, dateOfBirth, phone, ...fields } = dto;
       const customer = await tx.customer.create({
         data: {
           ...fields,
@@ -106,13 +124,26 @@ export class CustomersService {
                 consentUpdatedAt: new Date(),
               }
             : {}),
+          ...(reminders
+            ? {
+                remindersSms: reminders.sms,
+                remindersWhatsapp: reminders.whatsapp,
+                remindersEmail: reminders.email,
+                consentUpdatedAt: new Date(),
+              }
+            : {}),
         },
       });
       await this.audit.record(tx, {
         action: 'customer.created',
         entityType: 'customer',
         entityId: customer.id,
-        after: { fullName: customer.fullName, phone: customer.phone, consent: consent ?? null },
+        after: {
+          fullName: customer.fullName,
+          phone: customer.phone,
+          consent: consent ?? null,
+          reminders: reminders ?? null,
+        },
       });
       return toCustomerDto(customer);
     });
@@ -121,7 +152,7 @@ export class CustomersService {
   update(id: string, dto: UpdateCustomerDto): Promise<CustomerResponseDto> {
     return this.prisma.withCurrentTenant(async (tx) => {
       const before = await this.find(tx, id);
-      const { consent, dateOfBirth, phone, ...fields } = dto;
+      const { consent, reminders, dateOfBirth, phone, ...fields } = dto;
       const data: Prisma.CustomerUpdateInput = {
         ...fields,
         ...(phone !== undefined ? { phone: this.normalise(phone) } : {}),
@@ -139,6 +170,19 @@ export class CustomersService {
           marketingSms: consent.sms,
           marketingWhatsapp: consent.whatsapp,
           marketingEmail: consent.email,
+          consentUpdatedAt: new Date(),
+        });
+      }
+      const remindersChanged =
+        reminders &&
+        (reminders.sms !== before.remindersSms ||
+          reminders.whatsapp !== before.remindersWhatsapp ||
+          reminders.email !== before.remindersEmail);
+      if (remindersChanged) {
+        Object.assign(data, {
+          remindersSms: reminders.sms,
+          remindersWhatsapp: reminders.whatsapp,
+          remindersEmail: reminders.email,
           consentUpdatedAt: new Date(),
         });
       }
@@ -169,6 +213,21 @@ export class CustomersService {
             email: before.marketingEmail,
           },
           after: { ...consent },
+        });
+      }
+      if (remindersChanged) {
+        await this.audit.record(tx, {
+          action: 'customer.consent-changed',
+          entityType: 'customer',
+          entityId: id,
+          before: {
+            reminders: {
+              sms: before.remindersSms,
+              whatsapp: before.remindersWhatsapp,
+              email: before.remindersEmail,
+            },
+          },
+          after: { reminders: { ...reminders } },
         });
       }
       return toCustomerDto(updated);
@@ -228,6 +287,9 @@ export class CustomersService {
           marketingSms: source.marketingSms,
           marketingWhatsapp: source.marketingWhatsapp,
           marketingEmail: source.marketingEmail,
+          remindersSms: source.remindersSms,
+          remindersWhatsapp: source.remindersWhatsapp,
+          remindersEmail: source.remindersEmail,
           consentUpdatedAt: source.consentUpdatedAt,
         });
       }
@@ -286,6 +348,69 @@ export class CustomersService {
     });
     if (!customer) throw new NotFoundException('Client not found');
     return customer;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Messaging (Phase 8): called by notifications, also from background jobs
+  // (no request principal), so the tenant is passed in.
+  // ---------------------------------------------------------------------------
+
+  /** What a message to this client needs: addresses, language and consent. Null if unknown. */
+  async messagingProfile(
+    tx: Tx,
+    tenantId: string,
+    customerId: string,
+  ): Promise<MessagingProfile | null> {
+    const c = await tx.customer.findFirst({ where: { tenantId, id: customerId } });
+    if (!c) return null;
+    return {
+      id: c.id,
+      fullName: c.fullName,
+      phone: c.phone,
+      email: c.email,
+      preferredLocale: c.preferredLocale,
+      deleted: c.deletedAt !== null,
+      marketing: { sms: c.marketingSms, whatsapp: c.marketingWhatsapp, email: c.marketingEmail },
+      reminders: { sms: c.remindersSms, whatsapp: c.remindersWhatsapp, email: c.remindersEmail },
+    };
+  }
+
+  /**
+   * The client asked to stop marketing on `channel` (a STOP reply or the
+   * unsubscribe link). Recorded like any consent change, with its source;
+   * false when consent was already off.
+   */
+  async withdrawMarketingConsent(
+    tx: Tx,
+    tenantId: string,
+    customerId: string,
+    channel: MessageChannel,
+    source: 'reply' | 'unsubscribe-link',
+  ): Promise<boolean> {
+    const before = await tx.customer.findFirst({ where: { tenantId, id: customerId } });
+    if (!before) return false;
+    const key = CHANNEL_CONSENT_KEY[channel];
+    const column = {
+      sms: 'marketingSms',
+      whatsapp: 'marketingWhatsapp',
+      email: 'marketingEmail',
+    } as const satisfies Record<keyof ChannelConsent, keyof Customer>;
+    if (!before[column[key]]) return false;
+    await tx.customer.update({
+      where: { id: customerId },
+      data: { [column[key]]: false, consentUpdatedAt: new Date() },
+    });
+    await this.audit.record(tx, {
+      action: 'customer.consent-changed',
+      entityType: 'customer',
+      entityId: customerId,
+      tenantId,
+      actor: null,
+      before: { [key]: true },
+      after: { [key]: false },
+      metadata: { source, channel },
+    });
+    return true;
   }
 
   /** Name, email or phone. Phone matches ignore formatting and the trunk "0". */

@@ -56,10 +56,17 @@ A resource from another tenant returns **404**, not 403.
 - Database roles: `postgres` (migrations only, via CI), `salon_app` (runtime, RLS), `salon_system` (sign-in, invitations, onboarding and platform administration only). Each environment has distinct passwords, rotated at least yearly and immediately when staff leave.
 - Production secrets live in the hosting platform's secret store. Developers don't have production database credentials by default.
 
+## Webhooks and public messaging endpoints (Phase 8)
+
+- `POST /webhooks/whatsapp` accepts only calls signed by Meta (`X-Hub-Signature-256`, HMAC-SHA256 of the **raw** body with `WHATSAPP_APP_SECRET`, compared in constant time); the subscription check echoes the challenge only for `WHATSAPP_VERIFY_TOKEN`.
+- `POST /webhooks/sms` requires the shared secret `SMS_WEBHOOK_SECRET` (≥ 24 characters) in `x-webhook-secret`.
+- `POST /messaging/unsubscribe` takes an HMAC-signed token naming the business, client and channel (`MESSAGE_LINK_SECRET`); it can only turn marketing off, is rate-limited, and the web page asks for a click (mail scanners open links).
+- Receipts only move a message forward (`SENT` → `DELIVERED` → `READ`); they cannot resend or rewrite one. Logs mask phone numbers and email addresses.
+
 ## Data protection (Sri Lanka PDPA No. 9 of 2022)
 
 - **Minimise**: collect only what a module needs. Allergy and treatment notes are sensitive: restrict them by permission.
-- **Consent**: marketing consent per channel, with timestamp and source (Phase 2). Transactional messages are separate from marketing.
+- **Consent**: marketing consent per channel, with timestamp and source (Phase 2), and a **separate consent to appointment messages** per channel (Phase 8); both default to no. A message is planned only on a channel the client agreed to for its purpose (else it is logged as not sent, with the reason), consent is checked again just before sending, and the database refuses to send without it. Every marketing message carries a way out: replying STOP (SMS, WhatsApp) or a signed unsubscribe link (email), both withdrawing marketing consent at once and audited (actor: the client).
 - **Rights**: the business owner can export all of the business's data (`GET /data-export`, `data.export`, owner only, audited, three per hour); the ZIP holds personal data and the settings page says so. **Deferred**: a per-customer access request (one client's records) and erasure or anonymisation on request; until then an owner handles a request with the client screens and the full export. Financial records keep the minimum legally required fields.
 - **Exports**: every report and expense export needs `reports.export` on top of the report's own permission and is audited (`report.exported`, with the report, range, format and row count).
 - **Logs**: no personal data, tokens, passwords or request bodies. Identify subjects by id.

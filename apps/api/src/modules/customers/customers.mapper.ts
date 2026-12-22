@@ -20,6 +20,7 @@ export function toCustomerDto(c: Customer): CustomerResponseDto {
       email: c.marketingEmail,
       updatedAt: c.consentUpdatedAt?.toISOString() ?? null,
     },
+    reminders: { sms: c.remindersSms, whatsapp: c.remindersWhatsapp, email: c.remindersEmail },
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
   };

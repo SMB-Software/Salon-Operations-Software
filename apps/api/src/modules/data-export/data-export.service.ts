@@ -9,9 +9,13 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { FILE_STORAGE, type FileStorage } from '../storage/file-storage.js';
 
-/** Tables with a tenant_id that hold nothing the business owns: replay keys and token hashes. */
+/**
+ * Tables with a tenant_id that hold nothing the business owns: replay keys,
+ * token hashes and the job outbox (internal plumbing, pruned after a week).
+ */
 export const EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   'idempotency_keys',
+  'outbox_events',
   'verification_tokens',
 ]);
 /** Uploaded files (receipts) stop being added once the archive holds this many bytes of them. */

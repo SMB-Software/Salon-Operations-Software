@@ -28,7 +28,12 @@ export interface CustomerInput {
   addressLine1?: string | null;
   city?: string | null;
   allergies?: string | null;
+  /** Marketing consent per channel. */
   consent?: { sms: boolean; whatsapp: boolean; email: boolean };
+  /** Appointment messages (confirmations, reminders): a separate consent. */
+  reminders?: { sms: boolean; whatsapp: boolean; email: boolean };
+  /** Language of the client's messages; null = the business default. */
+  preferredLocale?: string | null;
 }
 
 export function useCustomers(

@@ -6,7 +6,9 @@ export default [
     // The system connection bypasses row-level security. Only the modules whose
     // work is cross-tenant by nature may use it (docs/05-multi-tenancy-design.md):
     // auth (sign-in, sessions), users (identity, invitations), tenants
-    // (onboarding) and platform (staff administration).
+    // (onboarding) and platform (staff administration). Background jobs read
+    // across businesses only in `*.cross-tenant.ts` files (ADR-022): narrow
+    // reads that hand each item to work done inside its business.
     files: ['src/**/*.ts'],
     ignores: [
       'src/database/**',
@@ -14,6 +16,7 @@ export default [
       'src/modules/users/**',
       'src/modules/tenants/**',
       'src/modules/platform/**',
+      'src/modules/**/*.cross-tenant.ts',
     ],
     rules: {
       'no-restricted-imports': [

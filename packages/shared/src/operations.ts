@@ -5,6 +5,8 @@
  * local midnight, money is a decimal string.
  */
 
+import type { ChannelConsent } from './messaging.js';
+
 // -----------------------------------------------------------------------------
 // Customers
 // -----------------------------------------------------------------------------
@@ -37,6 +39,12 @@ export interface Customer extends CustomerSummary {
   allergies: string | null;
   preferredLocale: string | null;
   consent: MarketingConsent;
+  /**
+   * Consent to appointment messages (confirmations, reminders, expiry notices)
+   * per channel, Phase 8 (BR-N1). Separate from marketing consent; shares its
+   * `updatedAt`.
+   */
+  reminders: ChannelConsent;
   createdAt: string;
   updatedAt: string;
 }

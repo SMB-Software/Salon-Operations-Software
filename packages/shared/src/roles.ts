@@ -120,6 +120,19 @@ const EXPENSES = [
  */
 const FINANCIAL_REPORTS = ['reports.financial.view'] as const satisfies readonly PermissionKey[];
 
+/**
+ * Phase 8: whether a client's confirmation or reminder went out, read at the
+ * front desk. Settings, templates and resending stay with administrators.
+ */
+const MESSAGE_LOG = ['notifications.view'] as const satisfies readonly PermissionKey[];
+
+/** Phase 8: message settings and templates, segments and campaigns. */
+const MESSAGING_SETUP = [
+  'notifications.manage',
+  'marketing.view',
+  'marketing.manage',
+] as const satisfies readonly PermissionKey[];
+
 export const SYSTEM_TENANT_ROLES = [
   {
     key: 'business-owner',
@@ -162,6 +175,8 @@ export const SYSTEM_TENANT_ROLES = [
       ...STOCK_SETUP,
       ...EXPENSES,
       ...FINANCIAL_REPORTS,
+      ...MESSAGE_LOG,
+      ...MESSAGING_SETUP,
     ],
     allBranchesByDefault: true,
   },
@@ -185,6 +200,9 @@ export const SYSTEM_TENANT_ROLES = [
       ...CLIENT_BENEFITS,
       ...STOCK_CONTROL,
       ...EXPENSES,
+      // Phase 8: sees messages and campaigns; changing them stays with administrators.
+      ...MESSAGE_LOG,
+      'marketing.view',
     ],
     allBranchesByDefault: false,
   },
@@ -199,6 +217,7 @@ export const SYSTEM_TENANT_ROLES = [
       ...CHECKOUT,
       ...OWN_PAY,
       ...CLIENT_BENEFITS,
+      ...MESSAGE_LOG,
     ],
     allBranchesByDefault: false,
   },

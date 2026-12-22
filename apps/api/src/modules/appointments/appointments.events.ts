@@ -1,10 +1,11 @@
 import type { AppointmentStatus } from '@salon/shared';
 
 /**
- * Domain events of the appointments module, emitted in-process after the
- * transaction commits (docs/10 boundary rule 4). Notifications (Phase 8)
- * subscribe to them; a transactional outbox replaces this when delivery must
- * survive a crash.
+ * Domain events of the appointments module. Emitted in-process after the
+ * transaction commits (docs/10 boundary rule 4), and since Phase 8 booked,
+ * rescheduled and cancelled are also written to the transactional outbox in
+ * the same transaction (ADR-022): client messages subscribe there, so they
+ * survive a crash between the commit and the listener.
  */
 export const APPOINTMENT_EVENTS = {
   booked: 'appointment.booked',

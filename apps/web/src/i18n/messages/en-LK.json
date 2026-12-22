@@ -29,6 +29,7 @@
     "inventory": "Inventory",
     "expenses": "Expenses",
     "reports": "Reports",
+    "messages": "Messages",
     "marketing": "Marketing",
     "settings": "Settings",
     "platformTenants": "Businesses"
@@ -36,7 +37,7 @@
   "shell": {
     "skipToContent": "Skip to content",
     "toggleSidebar": "Toggle sidebar",
-    "notifications": "Notifications (coming soon)",
+    "notifications": "Notifications",
     "allBranches": "All branches",
     "branch": "Branch",
     "switchBusiness": "Switch business",

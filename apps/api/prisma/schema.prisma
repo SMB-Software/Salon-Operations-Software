@@ -1,5 +1,5 @@
 // =============================================================================
-// Salon platform — Prisma schema (Phases 0–7)
+// Salon platform — Prisma schema (Phases 0–8)
 //
 // Conventions (docs/06-database-design.md):
 //  * Models are PascalCase and map to snake_case plural tables; fields are
@@ -191,26 +191,33 @@ model Tenant {
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt       DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
-  branches          Branch[]
-  memberships       TenantMembership[]
-  roles             Role[]
-  settings          BusinessSetting?
-  customers         Customer[]
-  serviceCategories ServiceCategory[]
-  services          Service[]
-  taxRates          TaxRate[]
-  paymentMethods    PaymentMethod[]
-  idempotencyKeys   IdempotencyKey[]
-  commissionRules   CommissionRule[]
-  contributionRules PayrollContributionRule[]
-  servicePackages   ServicePackage[]
-  membershipPlans   MembershipPlan[]
-  loyaltyProgram    LoyaltyProgram?
-  productCategories ProductCategory[]
-  products          Product[]
-  suppliers         Supplier[]
-  inventorySettings InventorySetting?
-  expenseCategories ExpenseCategory[]
+  branches              Branch[]
+  memberships           TenantMembership[]
+  roles                 Role[]
+  settings              BusinessSetting?
+  customers             Customer[]
+  serviceCategories     ServiceCategory[]
+  services              Service[]
+  taxRates              TaxRate[]
+  paymentMethods        PaymentMethod[]
+  idempotencyKeys       IdempotencyKey[]
+  commissionRules       CommissionRule[]
+  contributionRules     PayrollContributionRule[]
+  servicePackages       ServicePackage[]
+  membershipPlans       MembershipPlan[]
+  loyaltyProgram        LoyaltyProgram?
+  productCategories     ProductCategory[]
+  products              Product[]
+  suppliers             Supplier[]
+  inventorySettings     InventorySetting?
+  expenseCategories     ExpenseCategory[]
+  outboxEvents          OutboxEvent[]
+  notificationSettings  NotificationSetting?
+  notificationTemplates NotificationTemplate[]
+  notifications         Notification[]
+  staffNotifications    StaffNotification[]
+  customerSegments      CustomerSegment[]
+  campaigns             Campaign[]
 
   @@index([status])
   @@map("tenants")
@@ -279,35 +286,37 @@ model Branch {
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
-  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  memberBranches  MembershipBranch[]
-  settings        BranchSetting?
-  businessHours   BranchBusinessHours[]
-  closures        BranchClosure[]
-  resources       Resource[]
-  employees       Employee[]
-  shifts          EmployeeShift[]
-  attendance      EmployeeAttendance[]
-  servicePrices   ServiceBranchPrice[]
-  appointments    Appointment[]
-  sequences       DocumentSequence[]
-  invoices        Invoice[]
-  payments        Payment[]
-  creditNotes     CreditNote[]
-  giftVouchers    GiftVoucher[]
-  cashSessions    CashDrawerSession[]
-  commissions     Commission[]
-  payrolls        Payroll[]
-  packagesSold    CustomerPackage[]
-  membershipsSold CustomerMembership[]
-  stockBalances   StockBalance[]
-  stockMovements  StockMovement[]
-  purchaseOrders  PurchaseOrder[]
-  goodsReceipts   GoodsReceipt[]
-  adjustments     StockAdjustment[]
-  transfersOut    StockTransfer[]       @relation("TransferFrom")
-  transfersIn     StockTransfer[]       @relation("TransferTo")
-  expenses        Expense[]
+  tenant             Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  memberBranches     MembershipBranch[]
+  settings           BranchSetting?
+  businessHours      BranchBusinessHours[]
+  closures           BranchClosure[]
+  resources          Resource[]
+  employees          Employee[]
+  shifts             EmployeeShift[]
+  attendance         EmployeeAttendance[]
+  servicePrices      ServiceBranchPrice[]
+  appointments       Appointment[]
+  sequences          DocumentSequence[]
+  invoices           Invoice[]
+  payments           Payment[]
+  creditNotes        CreditNote[]
+  giftVouchers       GiftVoucher[]
+  cashSessions       CashDrawerSession[]
+  commissions        Commission[]
+  payrolls           Payroll[]
+  packagesSold       CustomerPackage[]
+  membershipsSold    CustomerMembership[]
+  stockBalances      StockBalance[]
+  stockMovements     StockMovement[]
+  purchaseOrders     PurchaseOrder[]
+  goodsReceipts      GoodsReceipt[]
+  adjustments        StockAdjustment[]
+  transfersOut       StockTransfer[]       @relation("TransferFrom")
+  transfersIn        StockTransfer[]       @relation("TransferTo")
+  expenses           Expense[]
+  notifications      Notification[]
+  staffNotifications StaffNotification[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -362,11 +371,12 @@ model User {
   updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?     @map("deleted_at") @db.Timestamptz(6)
 
-  memberships         TenantMembership[]
-  roleAssignmentsMade UserRole[]          @relation("UserRoleAssignedBy")
-  employeeProfiles    Employee[]
-  sessions            AuthSession[]
-  verificationTokens  VerificationToken[]
+  memberships            TenantMembership[]
+  roleAssignmentsMade    UserRole[]              @relation("UserRoleAssignedBy")
+  employeeProfiles       Employee[]
+  sessions               AuthSession[]
+  verificationTokens     VerificationToken[]
+  staffNotificationReads StaffNotificationRead[]
 
   @@index([platformRole])
   @@map("users")
@@ -638,6 +648,12 @@ model Customer {
   marketingSms      Boolean   @default(false) @map("marketing_sms")
   marketingWhatsapp Boolean   @default(false) @map("marketing_whatsapp")
   marketingEmail    Boolean   @default(false) @map("marketing_email")
+  /// Consent to appointment messages per channel (Phase 8, BR-N1): confirmations,
+  /// reminders and expiry notices are sent only on a channel ticked here.
+  remindersSms      Boolean   @default(false) @map("reminders_sms")
+  remindersWhatsapp Boolean   @default(false) @map("reminders_whatsapp")
+  remindersEmail    Boolean   @default(false) @map("reminders_email")
+  /// When any consent flag (marketing or appointment messages) last changed.
   consentUpdatedAt  DateTime? @map("consent_updated_at") @db.Timestamptz(6)
   /// Set when this profile was merged into another one; the row is then soft-deleted.
   mergedIntoId      String?   @map("merged_into_id") @db.Uuid
@@ -646,16 +662,17 @@ model Customer {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  mergedInto   Customer?            @relation("CustomerMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict)
-  mergedFrom   Customer[]           @relation("CustomerMerge")
-  notes        CustomerNote[]
-  appointments Appointment[]
-  invoices     Invoice[]
-  giftVouchers GiftVoucher[]
-  packages     CustomerPackage[]
-  memberships  CustomerMembership[]
-  loyalty      LoyaltyTransaction[]
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  mergedInto    Customer?            @relation("CustomerMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict)
+  mergedFrom    Customer[]           @relation("CustomerMerge")
+  notes         CustomerNote[]
+  appointments  Appointment[]
+  invoices      Invoice[]
+  giftVouchers  GiftVoucher[]
+  packages      CustomerPackage[]
+  memberships   CustomerMembership[]
+  loyalty       LoyaltyTransaction[]
+  notifications Notification[]
 
   @@unique([tenantId, id])
   @@index([tenantId, phone])
@@ -968,11 +985,12 @@ model Appointment {
   /// Optimistic concurrency: clients send it back as expectedUpdatedAt.
   updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  branch   Branch                     @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
-  customer Customer?                  @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
-  lines    AppointmentLine[]
-  history  AppointmentStatusHistory[]
-  invoices Invoice[]
+  branch        Branch                     @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  customer      Customer?                  @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  lines         AppointmentLine[]
+  history       AppointmentStatusHistory[]
+  invoices      Invoice[]
+  notifications Notification[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, startsAt])
@@ -2898,4 +2916,319 @@ model ExpenseAttachment {
   @@unique([storageKey])
   @@index([tenantId, expenseId])
   @@map("expense_attachments")
+}
+
+// =============================================================================
+// Phase 8 — automation and integrations (jobs, notifications and marketing
+// modules).
+//
+// The transactional outbox (outbox_events) is written in the same transaction
+// as the change it announces; the worker relays it to the job queue (ADR-022).
+// A notification is one message to one client on one channel, created once
+// per dedupe key (so a retried job never makes a second message) and sent
+// only with the client's consent for its purpose on that channel. Delivery
+// attempts and provider receipts are appended to message_deliveries.
+// =============================================================================
+
+enum MessageChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+
+  @@map("message_channel")
+}
+
+enum MessagePurpose {
+  /// About the client's own bookings and purchases: needs appointment-message consent.
+  TRANSACTIONAL
+  /// Campaigns: needs marketing consent.
+  MARKETING
+
+  @@map("message_purpose")
+}
+
+enum NotificationStatus {
+  PENDING
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  SKIPPED
+  CANCELLED
+
+  @@map("notification_status")
+}
+
+enum DeliveryKind {
+  /// We called the provider.
+  ATTEMPT
+  /// The provider told us what happened (delivery receipt).
+  RECEIPT
+
+  @@map("delivery_kind")
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  CANCELLED
+
+  @@map("campaign_status")
+}
+
+enum StaffNotificationKind {
+  LOW_STOCK
+  CAMPAIGN_SENT
+  MESSAGES_FAILING
+
+  @@map("staff_notification_kind")
+}
+
+/// Transactional outbox: an event written in the transaction of the change it
+/// announces, relayed to the job queue after commit (at least once; handlers
+/// are idempotent). The worker reads it across businesses on the system
+/// connection; the app role may only add rows for its own business.
+model OutboxEvent {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  /// e.g. "appointment.booked".
+  type         String    @db.VarChar(64)
+  aggregateId  String?   @map("aggregate_id") @db.Uuid
+  payload      Json      @db.JsonB
+  /// Not relayed before this instant.
+  availableAt  DateTime  @default(now()) @map("available_at") @db.Timestamptz(6)
+  dispatchedAt DateTime? @map("dispatched_at") @db.Timestamptz(6)
+  /// Failed relays (the queue was unreachable); retried with backoff.
+  attempts     Int       @default(0)
+  lastError    String?   @map("last_error") @db.VarChar(500)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@map("outbox_events")
+}
+
+/// What a business sends, on which channels, and when (1:1 with the tenant;
+/// absent = the defaults in code).
+model NotificationSetting {
+  tenantId            String           @id @map("tenant_id") @db.Uuid
+  smsEnabled          Boolean          @default(true) @map("sms_enabled")
+  whatsappEnabled     Boolean          @default(true) @map("whatsapp_enabled")
+  emailEnabled        Boolean          @default(true) @map("email_enabled")
+  /// Channels in the order they are tried for each client.
+  channelOrder        MessageChannel[] @default([WHATSAPP, SMS, EMAIL]) @map("channel_order")
+  confirmations       Boolean          @default(true)
+  reschedules         Boolean          @default(true)
+  cancellations       Boolean          @default(true)
+  reminders           Boolean          @default(true)
+  reminderHoursBefore Int              @default(24) @map("reminder_hours_before") @db.SmallInt
+  expiryNotices       Boolean          @default(true) @map("expiry_notices")
+  /// Minutes after local midnight. Reminders and campaigns wait until quiet hours end.
+  quietHoursStart     Int?             @map("quiet_hours_start") @db.SmallInt
+  quietHoursEnd       Int?             @map("quiet_hours_end") @db.SmallInt
+  updatedById         String?          @map("updated_by_id") @db.Uuid
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("notification_settings")
+}
+
+/// A business's own wording of a message for one event, channel and locale.
+/// Without a row the built-in template is used (packages/shared/src/messaging.ts).
+model NotificationTemplate {
+  id                   String         @id @default(uuid(7)) @db.Uuid
+  tenantId             String         @map("tenant_id") @db.Uuid
+  event                String         @db.VarChar(64)
+  channel              MessageChannel
+  locale               String         @db.VarChar(16)
+  subject              String?        @db.VarChar(150)
+  body                 String         @db.VarChar(1600)
+  /// WhatsApp: the template approved by Meta for this business (manual step).
+  whatsappTemplateName String?        @map("whatsapp_template_name") @db.VarChar(100)
+  updatedById          String?        @map("updated_by_id") @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, event, channel, locale])
+  @@map("notification_templates")
+}
+
+/// One message to one client on one channel (BR-N1, BR-N2).
+model Notification {
+  id                String             @id @default(uuid(7)) @db.Uuid
+  tenantId          String             @map("tenant_id") @db.Uuid
+  customerId        String?            @map("customer_id") @db.Uuid
+  branchId          String?            @map("branch_id") @db.Uuid
+  appointmentId     String?            @map("appointment_id") @db.Uuid
+  campaignId        String?            @map("campaign_id") @db.Uuid
+  /// Null when skipped before a channel could be chosen.
+  channel           MessageChannel?
+  purpose           MessagePurpose
+  /// The template event ("appointment.reminder") or "campaign".
+  event             String             @db.VarChar(64)
+  locale            String             @db.VarChar(16)
+  /// E.164 phone number or email address, frozen when the message is made.
+  recipient         String?            @db.VarChar(254)
+  subject           String?            @db.VarChar(150)
+  body              String             @db.VarChar(2000)
+  status            NotificationStatus @default(PENDING)
+  /// Why a SKIPPED message was not sent (SkipReason in @salon/shared).
+  skipReason        String?            @map("skip_reason") @db.VarChar(32)
+  /// WhatsApp: { name, language, parameters } of the approved template, frozen with the body.
+  providerTemplate  Json?              @map("provider_template") @db.JsonB
+  /// One message per key and business: retried jobs find the row and stop.
+  dedupeKey         String             @map("dedupe_key") @db.VarChar(200)
+  attempts          Int                @default(0)
+  provider          String?            @db.VarChar(32)
+  providerMessageId String?            @map("provider_message_id") @db.VarChar(128)
+  lastError         String?            @map("last_error") @db.VarChar(500)
+  /// Not sent before this instant (reminder time, quiet hours, retry backoff).
+  sendAfter         DateTime           @default(now()) @map("send_after") @db.Timestamptz(6)
+  /// Set while a worker is calling the provider.
+  sendingSince      DateTime?          @map("sending_since") @db.Timestamptz(6)
+  sentAt            DateTime?          @map("sent_at") @db.Timestamptz(6)
+  deliveredAt       DateTime?          @map("delivered_at") @db.Timestamptz(6)
+  readAt            DateTime?          @map("read_at") @db.Timestamptz(6)
+  failedAt          DateTime?          @map("failed_at") @db.Timestamptz(6)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer    Customer?         @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  branch      Branch?           @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  appointment Appointment?      @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Restrict)
+  campaign    Campaign?         @relation(fields: [tenantId, campaignId], references: [tenantId, id], onDelete: Restrict)
+  deliveries  MessageDelivery[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, appointmentId])
+  @@index([tenantId, campaignId, status])
+  @@index([provider, providerMessageId])
+  @@index([status, sendAfter])
+  @@map("notifications")
+}
+
+/// Append-only log of what happened to a message: each provider call and each
+/// delivery receipt.
+model MessageDelivery {
+  id                String             @id @default(uuid(7)) @db.Uuid
+  tenantId          String             @map("tenant_id") @db.Uuid
+  notificationId    String             @map("notification_id") @db.Uuid
+  kind              DeliveryKind
+  status            NotificationStatus
+  provider          String             @db.VarChar(32)
+  providerMessageId String?            @map("provider_message_id") @db.VarChar(128)
+  error             String?            @db.VarChar(500)
+  occurredAt        DateTime           @default(now()) @map("occurred_at") @db.Timestamptz(6)
+
+  notification Notification @relation(fields: [tenantId, notificationId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, notificationId, occurredAt])
+  @@map("message_deliveries")
+}
+
+/// An in-app notice for staff (low stock, a campaign finished...). Addressed
+/// to a permission and optionally a branch, not to people: everyone who holds
+/// the permission there sees it, including people who join later.
+model StaffNotification {
+  id         String                @id @default(uuid(7)) @db.Uuid
+  tenantId   String                @map("tenant_id") @db.Uuid
+  branchId   String?               @map("branch_id") @db.Uuid
+  kind       StaffNotificationKind
+  /// Who sees it: holders of this permission (with access to the branch).
+  permission String                @db.VarChar(64)
+  title      String                @db.VarChar(150)
+  body       String                @db.VarChar(1000)
+  /// Path in the web app.
+  link       String?               @db.VarChar(300)
+  dedupeKey  String                @map("dedupe_key") @db.VarChar(200)
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branch Branch?                 @relation(fields: [tenantId, branchId], references: [tenantId, id], onDelete: Restrict)
+  reads  StaffNotificationRead[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, createdAt])
+  @@map("staff_notifications")
+}
+
+/// Who has read a staff notification.
+model StaffNotificationRead {
+  tenantId       String   @map("tenant_id") @db.Uuid
+  notificationId String   @map("notification_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  readAt         DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  notification StaffNotification @relation(fields: [tenantId, notificationId], references: [tenantId, id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, notificationId, userId])
+  @@index([tenantId, userId])
+  @@map("staff_notification_reads")
+}
+
+/// A saved set of conditions on clients (BR-N2). Evaluated when a campaign is
+/// sent, so it always reflects today's clients.
+model CustomerSegment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  name        String    @db.VarChar(100)
+  description String?   @db.VarChar(255)
+  /// SegmentRules (packages/shared/src/messaging.ts), validated by the API.
+  rules       Json      @db.JsonB
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  campaigns Campaign[]
+
+  @@unique([tenantId, id])
+  @@map("customer_segments")
+}
+
+/// A marketing message to the clients of a segment who agreed to marketing on
+/// its channel. Its messages are notifications with campaign_id set.
+model Campaign {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  segmentId      String         @map("segment_id") @db.Uuid
+  name           String         @db.VarChar(150)
+  channel        MessageChannel
+  subject        String?        @db.VarChar(150)
+  body           String         @db.VarChar(1600)
+  status         CampaignStatus @default(DRAFT)
+  scheduledAt    DateTime?      @map("scheduled_at") @db.Timestamptz(6)
+  startedAt      DateTime?      @map("started_at") @db.Timestamptz(6)
+  /// Set once every recipient's message has been planned (null while dispatching).
+  recipientCount Int?           @map("recipient_count")
+  completedAt    DateTime?      @map("completed_at") @db.Timestamptz(6)
+  cancelledAt    DateTime?      @map("cancelled_at") @db.Timestamptz(6)
+  createdById    String?        @map("created_by_id") @db.Uuid
+  createdByName  String?        @map("created_by_name") @db.VarChar(150)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  segment       CustomerSegment @relation(fields: [tenantId, segmentId], references: [tenantId, id], onDelete: Restrict)
+  notifications Notification[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+  @@index([status, scheduledAt])
+  @@map("campaigns")
 }

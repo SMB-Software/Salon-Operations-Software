@@ -4,6 +4,7 @@ import {
   type CustomerNote,
   GENDERS,
   type Gender,
+  type ChannelConsent,
   type MarketingConsent,
   SUPPORTED_LOCALES,
 } from '@salon/shared';
@@ -103,6 +104,16 @@ export class CreateCustomerDto {
   @ValidateNested()
   @Type(() => ConsentDto)
   consent?: ConsentDto;
+
+  /**
+   * Consent to appointment messages (confirmations, reminders, expiry
+   * notices) per channel. Omitted on create = none: no message is sent.
+   */
+  @ApiPropertyOptional({ type: ConsentDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ConsentDto)
+  reminders?: ConsentDto;
 }
 
 export class UpdateCustomerDto extends PartialType(CreateCustomerDto) {}
@@ -155,6 +166,7 @@ export class CustomerResponseDto implements Customer {
   allergies: string | null;
   preferredLocale: string | null;
   consent: MarketingConsent;
+  reminders: ChannelConsent;
   createdAt: string;
   updatedAt: string;
 }

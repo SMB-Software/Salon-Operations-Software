@@ -5,6 +5,7 @@ export * from './contracts.js';
 export * from './finance.js';
 export * from './inventory.js';
 export * from './locales.js';
+export * from './messaging.js';
 export * from './operations.js';
 export * from './pagination.js';
 export * from './permissions.js';

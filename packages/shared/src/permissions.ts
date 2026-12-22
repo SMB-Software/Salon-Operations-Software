@@ -259,6 +259,24 @@ export const PERMISSION_CATALOG = [
     scope: 'TENANT',
     description: "Download a complete copy of the business's data",
   },
+
+  // Tenant scope — Phase 8 automation and integrations.
+  {
+    key: 'notifications.view',
+    scope: 'TENANT',
+    description: 'View the messages sent to clients and whether they were delivered',
+  },
+  {
+    key: 'notifications.manage',
+    scope: 'TENANT',
+    description: 'Change message settings and templates, resend failed messages',
+  },
+  { key: 'marketing.view', scope: 'TENANT', description: 'View client segments and campaigns' },
+  {
+    key: 'marketing.manage',
+    scope: 'TENANT',
+    description: 'Create client segments and campaigns; send, schedule and cancel campaigns',
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionKey = (typeof PERMISSION_CATALOG)[number]['key'];

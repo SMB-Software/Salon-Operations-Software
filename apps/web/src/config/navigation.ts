@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Megaphone,
+  MessagesSquare,
   Percent,
   Receipt,
   Scissors,
@@ -41,7 +42,7 @@ export interface NavGroup {
 }
 
 /** The phase whose modules are currently live. Bump as phases ship. */
-export const CURRENT_PHASE = 7;
+export const CURRENT_PHASE = 8;
 
 export const navigation: NavGroup[] = [
   {
@@ -88,6 +89,15 @@ export const navigation: NavGroup[] = [
         // The cash drawer is under Sales: receptionists hold cash-drawer.manage.
         permission: ['sales.view', 'cash-drawer.manage'],
         phase: 3,
+      },
+      {
+        title: 'Messages',
+        key: 'messages',
+        href: '/messages',
+        icon: MessagesSquare,
+        // Confirmations, reminders and campaign messages, with what happened to each.
+        permission: 'notifications.view',
+        phase: 8,
       },
     ],
   },
@@ -170,7 +180,14 @@ export const navigation: NavGroup[] = [
         permission: ['reports.view', 'reports.financial.view', 'inventory.view'],
         phase: 3,
       },
-      { title: 'Marketing', key: 'marketing', href: '/marketing', icon: Megaphone, phase: 8 },
+      {
+        title: 'Marketing',
+        key: 'marketing',
+        href: '/marketing',
+        icon: Megaphone,
+        permission: 'marketing.view',
+        phase: 8,
+      },
     ],
   },
   {

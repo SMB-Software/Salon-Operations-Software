@@ -20,10 +20,13 @@ import { DashboardModule } from './modules/dashboard/dashboard.module.js';
 import { DataExportModule } from './modules/data-export/data-export.module.js';
 import { ExpensesModule } from './modules/expenses/expenses.module.js';
 import { HealthModule } from './modules/health/health.module.js';
+import { JobsModule } from './modules/jobs/jobs.module.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
+import { MarketingModule } from './modules/marketing/marketing.module.js';
 import { MembershipsModule } from './modules/memberships/memberships.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { PackagesModule } from './modules/packages/packages.module.js';
 import { PayrollModule } from './modules/payroll/payroll.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
@@ -55,6 +58,8 @@ import { UsersModule } from './modules/users/users.module.js';
     AuditModule,
     MailModule,
     StorageModule,
+    // Job queue, transactional outbox, scheduled sweeps (Phase 8, ADR-022)
+    JobsModule,
 
     // Feature modules (docs/10-backend-architecture.md lists the planned modules)
     AuthModule,
@@ -85,6 +90,9 @@ import { UsersModule } from './modules/users/users.module.js';
     ExpensesModule,
     DashboardModule,
     DataExportModule,
+    // Phase 8: automation and integrations
+    NotificationsModule,
+    MarketingModule,
     HealthModule,
   ],
   providers: [

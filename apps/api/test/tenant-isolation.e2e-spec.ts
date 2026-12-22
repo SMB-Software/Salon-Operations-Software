@@ -677,10 +677,83 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       },
     });
 
+    // Phase 8 tables: one row of each in business B only.
+    await owner.outboxEvent.create({
+      data: { ...b, type: 'appointment.booked', aggregateId: appointmentB.id, payload: {} },
+    });
+    await owner.notificationSetting.create({ data: { ...b } });
+    await owner.notificationTemplate.create({
+      data: {
+        ...b,
+        event: 'appointment.confirmation',
+        channel: 'SMS',
+        locale: 'en-LK',
+        body: 'B template {{customerName}}',
+      },
+    });
+    const segmentB = await owner.customerSegment.create({
+      data: { ...b, name: 'B everyone', rules: {} },
+    });
+    const campaignB = await owner.campaign.create({
+      data: { ...b, segmentId: segmentB.id, name: 'B offer', channel: 'SMS', body: 'B offer' },
+    });
+    const notificationB = await owner.notification.create({
+      data: {
+        ...b,
+        customerId: customerB.id,
+        appointmentId: appointmentB.id,
+        channel: null,
+        purpose: 'TRANSACTIONAL',
+        event: 'appointment.confirmation',
+        locale: 'en-LK',
+        body: 'B message',
+        status: 'SKIPPED',
+        skipReason: 'NO_CONSENT',
+        dedupeKey: `b:${appointmentB.id}`,
+      },
+    });
+    await owner.notification.create({
+      data: {
+        ...b,
+        customerId: customerB.id,
+        campaignId: campaignB.id,
+        channel: null,
+        purpose: 'MARKETING',
+        event: 'campaign',
+        locale: 'en-LK',
+        body: 'B campaign message',
+        status: 'SKIPPED',
+        skipReason: 'NO_CONSENT',
+        dedupeKey: `campaign:${campaignB.id}:${customerB.id}`,
+      },
+    });
+    await owner.messageDelivery.create({
+      data: {
+        ...b,
+        notificationId: notificationB.id,
+        kind: 'ATTEMPT',
+        status: 'SKIPPED',
+        provider: 'none',
+      },
+    });
+    const staffNoticeB = await owner.staffNotification.create({
+      data: {
+        ...b,
+        kind: 'LOW_STOCK',
+        permission: 'inventory.view',
+        title: 'B low stock',
+        body: 'B shampoo is low',
+        dedupeKey: 'b-low-stock',
+      },
+    });
+    await owner.staffNotificationRead.create({
+      data: { ...b, notificationId: staffNoticeB.id, userId: userA },
+    });
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppConfigModule, DatabaseModule],
     }).compile();
-    const nest = moduleRef.createNestApplication({ logger: ['error'] });
+    const nest = moduleRef.createNestApplication({ logger: ['error'], rawBody: true });
     await nest.init(); // runs the RLS role check in enforce mode
     app = nest.get(PrismaService);
     closeApp = () => nest.close();
@@ -692,6 +765,17 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
     // audit_logs rows stay: the table is append-only even for the owner role.
     await owner.authSession.deleteMany({ where: { userId: userA } });
     const both = { where: { tenantId: { in: [tenantA, tenantB] } } };
+    // Phase 8 rows, children first. Append-only rows (deliveries, notices)
+    // refuse DELETE only to the app role; the owner may clean up.
+    await owner.staffNotificationRead.deleteMany(both);
+    await owner.staffNotification.deleteMany(both);
+    await owner.messageDelivery.deleteMany(both);
+    await owner.notification.deleteMany(both);
+    await owner.campaign.deleteMany(both);
+    await owner.customerSegment.deleteMany(both);
+    await owner.notificationTemplate.deleteMany(both);
+    await owner.notificationSetting.deleteMany(both);
+    await owner.outboxEvent.deleteMany(both);
     // Phase 7 rows, children first.
     await owner.expenseAttachment.deleteMany(both);
     await owner.expense.deleteMany(both);
@@ -1462,6 +1546,103 @@ describe.skipIf(!enabled)('tenant isolation (row-level security)', () => {
       const expense = await owner.expense.findFirstOrThrow({ where: { tenantId: tenantB } });
       await expect(
         owner.expense.update({ where: { id: expense.id }, data: { amount: '0' } }),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe('Phase 8 tables', () => {
+    const PHASE_8 = [
+      'outboxEvent',
+      'notificationSetting',
+      'notificationTemplate',
+      'notification',
+      'messageDelivery',
+      'staffNotification',
+      'staffNotificationRead',
+      'customerSegment',
+      'campaign',
+    ] as const;
+    type Delegate = { count(args?: object): Promise<number> };
+    const delegate = (client: object, model: string) =>
+      (client as Record<string, Delegate>)[model]!;
+
+    it.each(PHASE_8)('%s: business B rows exist but are invisible to A', async (model) => {
+      expect(await delegate(owner, model).count({ where: { tenantId: tenantB } })).toBeGreaterThan(
+        0,
+      );
+      expect(await app.withTenant(tenantA, (tx) => delegate(tx, model).count())).toBe(0);
+      expect(
+        await delegate(app, model)
+          .count()
+          .catch(() => 0),
+      ).toBe(0);
+    });
+
+    it('cannot change B rows from A', async () => {
+      const touched = await app.withTenant(tenantA, async (tx) => ({
+        settings: (await tx.notificationSetting.updateMany({ data: { reminders: false } })).count,
+        templates: (await tx.notificationTemplate.deleteMany({})).count,
+        notifications: (await tx.notification.updateMany({ data: { status: 'CANCELLED' } })).count,
+        segments: (await tx.customerSegment.updateMany({ data: { name: 'Hijacked' } })).count,
+        campaigns: (await tx.campaign.updateMany({ data: { name: 'Hijacked' } })).count,
+      }));
+      expect(touched).toEqual({
+        settings: 0,
+        templates: 0,
+        notifications: 0,
+        segments: 0,
+        campaigns: 0,
+      });
+    });
+
+    it('cannot create rows in B, nor aim an A campaign at a B segment', async () => {
+      const segmentB = await owner.customerSegment.findFirstOrThrow({
+        where: { tenantId: tenantB },
+      });
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.customerSegment.create({ data: { tenantId: tenantB, name: 'Sneaky', rules: {} } }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantA, (tx) =>
+          tx.campaign.create({
+            data: {
+              tenantId: tenantA,
+              segmentId: segmentB.id,
+              name: 'Cross-tenant',
+              channel: 'SMS',
+              body: 'x',
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('never sends without consent, and keeps a skipped message final, even for the owner role', async () => {
+      const message = await owner.notification.findFirstOrThrow({
+        where: { tenantId: tenantB, status: 'SKIPPED', campaignId: null },
+      });
+      await expect(
+        owner.notification.update({ where: { id: message.id }, data: { status: 'PENDING' } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.notification.update({ where: { id: message.id }, data: { body: 'Rewritten' } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.messageDelivery.updateMany({
+          where: { tenantId: tenantB },
+          data: { error: 'rewritten' },
+        }),
+      ).rejects.toThrow();
+    });
+
+    it('keeps relayed outbox events out of reach of the app role', async () => {
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.outboxEvent.updateMany({ data: { attempts: 9 } })),
+      ).rejects.toThrow();
+      await expect(
+        app.withTenant(tenantB, (tx) => tx.outboxEvent.deleteMany({})),
       ).rejects.toThrow();
     });
   });

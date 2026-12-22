@@ -380,11 +380,10 @@ function NoteItem({
 function Details({ customer }: { customer: Customer }) {
   const ctx = useFormatContext();
   const consent = customer.consent;
-  const channels = [
-    consent.sms && 'SMS',
-    consent.whatsapp && 'WhatsApp',
-    consent.email && 'Email',
-  ].filter(Boolean);
+  const agreed = (c: { sms: boolean; whatsapp: boolean; email: boolean }) =>
+    [c.sms && 'SMS', c.whatsapp && 'WhatsApp', c.email && 'Email'].filter(Boolean);
+  const channels = agreed(consent);
+  const reminderChannels = agreed(customer.reminders);
   const rows: [string, string][] = [
     ['Gender', customer.gender ? customer.gender[0] + customer.gender.slice(1).toLowerCase() : '—'],
     ['Date of birth', customer.dateOfBirth ?? '—'],
@@ -410,10 +409,17 @@ function Details({ customer }: { customer: Customer }) {
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Marketing consent</CardTitle>
+          <CardTitle className="text-base">Messages</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
-          <p>{channels.length ? `Agreed to: ${channels.join(', ')}` : 'No marketing consent.'}</p>
+          <p>
+            <span className="text-muted-foreground">Appointment messages: </span>
+            {reminderChannels.length ? reminderChannels.join(', ') : 'not agreed'}
+          </p>
+          <p>
+            <span className="text-muted-foreground">Marketing: </span>
+            {channels.length ? channels.join(', ') : 'not agreed'}
+          </p>
           <p className="text-muted-foreground">
             {consent.updatedAt
               ? `Last changed ${formatDateTime(consent.updatedAt, ctx)}`

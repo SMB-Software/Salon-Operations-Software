@@ -20,6 +20,7 @@ import { isExclusionViolation } from '../../common/errors/database-errors.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { Branch, Prisma } from '../../generated/prisma/client.js';
 import { AuditService } from '../audit/audit.service.js';
+import { OutboxService } from '../jobs/outbox.service.js';
 import { BranchScheduleService } from '../branches/branch-schedule.service.js';
 import { BranchesService } from '../branches/branches.service.js';
 import { CustomersService } from '../customers/customers.service.js';
@@ -97,6 +98,7 @@ export class AppointmentsService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly events: EventEmitter2,
+    private readonly outbox: OutboxService,
     private readonly branches: BranchesService,
     private readonly schedule: BranchScheduleService,
     private readonly customers: CustomersService,
@@ -344,7 +346,9 @@ export class AppointmentsService implements OnModuleInit {
         },
         metadata: dto.allowOutsideAvailability ? { allowOutsideAvailability: true } : null,
       });
-      return this.find(tx, appointment.id);
+      const booked = await this.find(tx, appointment.id);
+      await this.publish(tx, APPOINTMENT_EVENTS.booked, booked);
+      return booked;
     });
     this.emit(APPOINTMENT_EVENTS.booked, result);
     return toAppointmentDto(result);
@@ -403,6 +407,9 @@ export class AppointmentsService implements OnModuleInit {
           ...(linesChanged ? { lines: after.lines.map(rowLineSnapshot) } : {}),
         },
       });
+      if (linesChanged && after.startsAt.getTime() !== current.startsAt.getTime()) {
+        await this.publish(tx, APPOINTMENT_EVENTS.rescheduled, after);
+      }
       return after;
     });
     if (linesChanged) this.emit(APPOINTMENT_EVENTS.rescheduled, result);
@@ -474,7 +481,11 @@ export class AppointmentsService implements OnModuleInit {
         after: { lines: planned.map(lineSnapshot) },
         metadata: dto.allowOutsideAvailability ? { allowOutsideAvailability: true } : null,
       });
-      return this.find(tx, id);
+      const moved = await this.find(tx, id);
+      if (moved.startsAt.getTime() !== current.startsAt.getTime()) {
+        await this.publish(tx, APPOINTMENT_EVENTS.rescheduled, moved);
+      }
+      return moved;
     });
     this.emit(APPOINTMENT_EVENTS.rescheduled, result);
     return toAppointmentDto(result);
@@ -534,7 +545,9 @@ export class AppointmentsService implements OnModuleInit {
         after: { status: to },
         metadata: reason ? { reason } : null,
       });
-      return this.find(tx, id);
+      const after = await this.find(tx, id);
+      if (to === 'CANCELLED') await this.publish(tx, APPOINTMENT_EVENTS.cancelled, after);
+      return after;
     });
     if (from) {
       this.emit(APPOINTMENT_EVENTS.statusChanged, result, from);
@@ -848,6 +861,28 @@ export class AppointmentsService implements OnModuleInit {
         reason,
         changedById: principal.userId,
         changedByName: principal.fullName,
+      },
+    });
+  }
+
+  /**
+   * Writes the event to the transactional outbox in the caller's transaction
+   * (ADR-022), so it is relayed if and only if the change commits. Client
+   * messages (confirmations, reminders) react to these, out of the request:
+   * a message provider that is down never fails or slows a booking.
+   */
+  private async publish(tx: Tx, type: string, row: AppointmentRow): Promise<void> {
+    await this.outbox.publish(tx, {
+      type,
+      tenantId: row.tenantId,
+      aggregateId: row.id,
+      payload: {
+        appointmentId: row.id,
+        branchId: row.branchId,
+        customerId: row.customerId,
+        startsAt: row.startsAt.toISOString(),
+        status: row.status,
+        source: row.source,
       },
     });
   }

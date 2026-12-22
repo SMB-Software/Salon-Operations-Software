@@ -112,6 +112,54 @@ export const envSchema = z
       .regex(/^[a-z0-9][a-z0-9._-]{1,62}$/)
       .default('salon-files'),
 
+    // --- Background jobs (ADR-022) ---------------------------------------------
+    /**
+     * bullmq: Redis-backed queue; run `pnpm --filter @salon/api worker` beside the
+     * API. local: an in-process queue (development without Redis; jobs waiting
+     * in memory are lost on restart, the outbox and the message sweeps recover
+     * them). manual: tests run jobs explicitly.
+     */
+    JOB_QUEUE_DRIVER: z.enum(['bullmq', 'local', 'manual']).default('local'),
+    /** Redis for BullMQ, e.g. redis://localhost:6379 or rediss://…@host:6380. */
+    REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
+    /** Whether the API process also runs jobs. Defaults: false for bullmq, true otherwise. */
+    JOBS_IN_API: booleanFromString.optional(),
+    /** How often the outbox is scanned for events to relay (ms). */
+    OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),
+
+    // --- Client messages (notifications module; docs/14-localization.md) ------
+    /** none: no SMS. console: log (development only). memory: tests. notifylk: Notify.lk gateway. */
+    SMS_DRIVER: z.enum(['none', 'console', 'memory', 'notifylk']).default('console'),
+    NOTIFYLK_USER_ID: z.string().min(1).optional(),
+    NOTIFYLK_API_KEY: z.string().min(8).optional(),
+    /** Approved sender id (mask), e.g. "NotifyDEMO" or the business name. */
+    NOTIFYLK_SENDER_ID: z.string().min(1).max(11).optional(),
+    /** Shared secret the SMS gateway sends in `x-webhook-secret` with replies and receipts. */
+    SMS_WEBHOOK_SECRET: z.string().min(24).optional(),
+    /** none | console | memory | cloud (WhatsApp Business Platform, Cloud API). */
+    WHATSAPP_DRIVER: z.enum(['none', 'console', 'memory', 'cloud']).default('console'),
+    WHATSAPP_PHONE_NUMBER_ID: z
+      .string()
+      .regex(/^\d{5,20}$/)
+      .optional(),
+    /** System-user access token of the WhatsApp Business account. Server only. */
+    WHATSAPP_ACCESS_TOKEN: z.string().min(20).optional(),
+    /** App secret: verifies X-Hub-Signature-256 on webhook calls. */
+    WHATSAPP_APP_SECRET: z.string().min(16).optional(),
+    /** Token Meta echoes when the webhook is registered. */
+    WHATSAPP_VERIFY_TOKEN: z.string().min(16).optional(),
+    WHATSAPP_API_VERSION: z
+      .string()
+      .regex(/^v\d+\.\d+$/)
+      .default('v23.0'),
+    /**
+     * Email to clients uses MAIL_TRANSPORT. false turns the email channel off
+     * for client messages (staff emails still go out).
+     */
+    CLIENT_EMAIL_ENABLED: booleanFromString.default(true),
+    /** Signs unsubscribe links; derived from JWT_ACCESS_SECRET when unset. */
+    MESSAGE_LINK_SECRET: z.string().min(32).optional(),
+
     // --- Defaults for new tenants (pre-fill the onboarding form only) ---------
     PLATFORM_DEFAULT_COUNTRY: z
       .string()
@@ -159,6 +207,48 @@ export const envSchema = z
         message: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for supabase storage',
       });
     }
+    if (env.JOB_QUEUE_DRIVER === 'bullmq' && !env.REDIS_URL) {
+      ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'is required for bullmq' });
+    }
+    if (env.NODE_ENV === 'production' && env.JOB_QUEUE_DRIVER !== 'bullmq') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JOB_QUEUE_DRIVER'],
+        message: 'must be "bullmq" in production (other queues lose jobs on restart)',
+      });
+    }
+    for (const key of ['SMS_DRIVER', 'WHATSAPP_DRIVER'] as const) {
+      if (env.NODE_ENV === 'production' && (env[key] === 'console' || env[key] === 'memory')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message:
+            'console and memory are for development and tests (they log or keep personal data)',
+        });
+      }
+    }
+    if (
+      env.SMS_DRIVER === 'notifylk' &&
+      (!env.NOTIFYLK_USER_ID || !env.NOTIFYLK_API_KEY || !env.NOTIFYLK_SENDER_ID)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['NOTIFYLK_USER_ID'],
+        message:
+          'NOTIFYLK_USER_ID, NOTIFYLK_API_KEY and NOTIFYLK_SENDER_ID are required for notifylk',
+      });
+    }
+    if (
+      env.WHATSAPP_DRIVER === 'cloud' &&
+      (!env.WHATSAPP_PHONE_NUMBER_ID || !env.WHATSAPP_ACCESS_TOKEN || !env.WHATSAPP_APP_SECRET)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_PHONE_NUMBER_ID'],
+        message:
+          'WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN and WHATSAPP_APP_SECRET are required for cloud',
+      });
+    }
     if (env.REFRESH_TOKEN_TTL_DAYS > env.REFRESH_TOKEN_ABSOLUTE_TTL_DAYS) {
       ctx.addIssue({
         code: 'custom',
@@ -176,6 +266,7 @@ export const envSchema = z
       SWAGGER_ENABLED: env.SWAGGER_ENABLED ?? !isProduction,
       LOG_FORMAT: env.LOG_FORMAT ?? (isProduction ? 'json' : 'pretty'),
       AUTH_COOKIE_SECURE: env.AUTH_COOKIE_SECURE ?? isProduction,
+      JOBS_IN_API: env.JOBS_IN_API ?? env.JOB_QUEUE_DRIVER !== 'bullmq',
     } as const;
   });
 

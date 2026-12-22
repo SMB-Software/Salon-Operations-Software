@@ -11,7 +11,7 @@ describe('HTTP foundation (e2e)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication({ logger: ['error'] });
+    app = moduleRef.createNestApplication({ logger: ['error'], rawBody: true });
     configureApp(app);
     await app.init();
   });

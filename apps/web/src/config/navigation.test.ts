@@ -26,7 +26,7 @@ describe('navigation', () => {
     expect(titles(['platform.tenants.view'])).toContain('Platform');
   });
 
-  it('marks Phase 0–7 modules as available', () => {
+  it('marks Phase 0–8 modules as available', () => {
     const available = navigation.flatMap((g) => g.items).filter(isAvailable);
     expect(available.map((i) => i.href)).toEqual([
       '/dashboard',
@@ -34,6 +34,7 @@ describe('navigation', () => {
       '/customers',
       '/pos',
       '/sales',
+      '/messages',
       '/services',
       '/employees',
       '/commissions',
@@ -42,6 +43,7 @@ describe('navigation', () => {
       '/inventory',
       '/expenses',
       '/reports',
+      '/marketing',
       '/settings',
       '/platform/tenants',
     ]);
@@ -90,6 +92,15 @@ describe('navigation', () => {
     expect(hrefs(['inventory.view'])).toContain('/reports');
     expect(hrefs(['sales.create'])).not.toEqual(expect.arrayContaining(['/expenses']));
     expect(hrefs(['sales.create'])).not.toContain('/reports');
+  });
+
+  it('shows Messages to whoever reads the message log, Marketing to the marketing team', () => {
+    const hrefs = (perms: string[]) =>
+      visibleNavigation(new Set(perms)).flatMap((g) => g.items.map((i) => i.href));
+    expect(hrefs(['notifications.view'])).toContain('/messages');
+    expect(hrefs(['notifications.view'])).not.toContain('/marketing');
+    expect(hrefs(['marketing.view'])).toContain('/marketing');
+    expect(hrefs(['sales.create'])).not.toEqual(expect.arrayContaining(['/messages']));
   });
 
   it('has a message for every item and group', async () => {

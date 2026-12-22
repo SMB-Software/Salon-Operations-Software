@@ -101,6 +101,12 @@ describe('route access declarations', () => {
         'FilesController.open',
         'HealthController.live',
         'HealthController.ready',
+        // Provider webhooks (signed or shared-secret) and the signed
+        // unsubscribe link of marketing emails (Phase 8).
+        'MessagingPublicController.sms',
+        'MessagingPublicController.unsubscribe',
+        'MessagingPublicController.verify',
+        'MessagingPublicController.whatsapp',
       ].sort(),
     );
   });

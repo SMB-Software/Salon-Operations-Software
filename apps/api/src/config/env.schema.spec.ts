@@ -10,6 +10,10 @@ const production = {
   NODE_ENV: 'production',
   MAIL_TRANSPORT: 'smtp',
   SMTP_HOST: 'smtp.example.com',
+  JOB_QUEUE_DRIVER: 'bullmq',
+  REDIS_URL: 'redis://localhost:6379',
+  SMS_DRIVER: 'none',
+  WHATSAPP_DRIVER: 'none',
 };
 
 describe('validateEnv', () => {
@@ -80,5 +84,36 @@ describe('validateEnv', () => {
     );
     expect(() => validateEnv({ ...base, STORAGE_DRIVER: 'supabase' })).toThrow(/SUPABASE_URL/);
     expect(validateEnv(base).STORAGE_DRIVER).toBe('local');
+  });
+
+  describe('Phase 8: jobs and messaging', () => {
+    it('runs jobs in the API process unless they go to Redis', () => {
+      expect(validateEnv(base).JOBS_IN_API).toBe(true);
+      expect(
+        validateEnv({ ...base, JOB_QUEUE_DRIVER: 'bullmq', REDIS_URL: 'redis://localhost:6379' })
+          .JOBS_IN_API,
+      ).toBe(false);
+    });
+
+    it('needs Redis for bullmq, and bullmq in production', () => {
+      expect(() => validateEnv({ ...base, JOB_QUEUE_DRIVER: 'bullmq' })).toThrow(/REDIS_URL/);
+      expect(() => validateEnv({ ...production, JOB_QUEUE_DRIVER: 'local' })).toThrow(
+        /JOB_QUEUE_DRIVER/,
+      );
+    });
+
+    it('refuses console and memory messaging in production', () => {
+      expect(() => validateEnv({ ...production, SMS_DRIVER: 'console' })).toThrow(/SMS_DRIVER/);
+      expect(() => validateEnv({ ...production, WHATSAPP_DRIVER: 'memory' })).toThrow(
+        /WHATSAPP_DRIVER/,
+      );
+    });
+
+    it('needs credentials for real providers', () => {
+      expect(() => validateEnv({ ...base, SMS_DRIVER: 'notifylk' })).toThrow(/NOTIFYLK_USER_ID/);
+      expect(() => validateEnv({ ...base, WHATSAPP_DRIVER: 'cloud' })).toThrow(
+        /WHATSAPP_PHONE_NUMBER_ID/,
+      );
+    });
   });
 });

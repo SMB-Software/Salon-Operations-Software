@@ -28,3 +28,13 @@ process.env.CORS_ORIGINS = 'http://localhost:3000';
 process.env.THROTTLE_ENABLED = 'false';
 // Receipts live in memory; nothing is written to disk.
 process.env.STORAGE_DRIVER = 'memory';
+// Phase 8: jobs run only when a test drains the queue; messages go to
+// in-memory providers the suites can read; webhooks use fixed secrets.
+process.env.JOB_QUEUE_DRIVER = 'manual';
+process.env.SMS_DRIVER = 'memory';
+process.env.WHATSAPP_DRIVER = 'memory';
+process.env.CLIENT_EMAIL_ENABLED = 'true';
+process.env.WHATSAPP_APP_SECRET = 'e2e-whatsapp-app-secret';
+process.env.WHATSAPP_VERIFY_TOKEN = 'e2e-whatsapp-verify-token';
+process.env.SMS_WEBHOOK_SECRET = 'e2e-sms-webhook-secret-long-enough';
+process.env.MESSAGE_LINK_SECRET = 'e2e-message-link-secret-that-is-long-enough';

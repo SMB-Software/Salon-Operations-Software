@@ -53,6 +53,10 @@ Phase 1 adds `PLATFORM_DEFAULT_COUNTRY`, `PLATFORM_DEFAULT_CURRENCY`, `PLATFORM_
 
 Payment methods are tenant data with a system `type`: `CASH`, `CARD`, `BANK_TRANSFER`, `QR` (e.g. LANKAQR), `GIFT_VOUCHER`, `PACKAGE`, `OTHER`. The system **records** payments made through external terminals or QR. Integrated payment gateways are a later decision.
 
-## Messaging readiness (Phase 8)
+## Client messages (Phase 8)
 
-SMS (local gateways such as Dialog, Mobitel or Notify.lk via HTTP APIs) and the WhatsApp Business Platform sit behind a `MessagingChannel` port in the `notifications` module, with providers configured per platform and tenant consent respected. Templates exist per locale. WhatsApp template approval is a manual operational step.
+- **Language**: a client's messages use the client's `preferred_locale` (set on the client form), else the business's default locale. Every message has built-in text in **en-LK, si-LK and ta-LK** (`DEFAULT_TEMPLATES` in `@salon/shared`); a business can override each message per channel and language (Settings → Messages), with a live preview.
+- **Placeholders**: `{{customerName}}`, `{{firstName}}`, `{{businessName}}`, `{{branchName}}`, `{{branchPhone}}`, `{{date}}`, `{{time}}`, `{{services}}`, `{{staff}}`, `{{itemName}}` (each message allows its own subset; campaigns only the first three). Dates and times are formatted in the client's language and the branch's timezone.
+- **SMS length**: GSM-7 text fits 160 characters (153 per part when split); anything outside GSM-7 (Sinhala, Tamil, most emoji) switches the whole message to UCS-2: 70 characters (67 per part). The template editor and campaign editor show the parts. Notify.lk is sent `type=unicode` for such text.
+- **WhatsApp**: business-initiated messages must use templates approved by Meta, per language (`en`, `si`, `ta`). The platform sends `salon_<event>` (e.g. `salon_appointment_reminder`) with the event's variables in order as body parameters, and `salon_marketing_message` (business name, text) for campaigns; a business may name its own approved template. Approval is a manual operational step.
+- **Opt-out text** is added in the client's language: "Reply STOP to opt out." (SMS, WhatsApp) or an unsubscribe link (email).

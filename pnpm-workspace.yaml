@@ -4,11 +4,13 @@ packages:
 
 # Dependency build scripts are blocked unless allowed here (pnpm 12: `allowBuilds`).
 # Allowed: native binaries and engines the toolchain needs. Denied: @scarf/scarf,
-# install-time usage analytics pulled in by swagger-ui-dist.
+# install-time usage analytics pulled in by swagger-ui-dist, and msgpackr-extract,
+# an optional native speed-up of BullMQ's msgpackr (it falls back to plain JS).
 allowBuilds:
   '@parcel/watcher': true
   '@prisma/engines': true
   '@scarf/scarf': false
+  msgpackr-extract: false
   '@swc/core': true
   esbuild: true
   prisma: true

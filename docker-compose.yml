@@ -4,6 +4,9 @@
 #   docker compose --profile mail up -d
 #                      also start Mailpit: catches the API's emails (SMTP :1025),
 #                      inbox at http://localhost:8025. Used by the web e2e journey.
+#   docker compose --profile jobs up -d
+#                      also start Redis on localhost:6379, to run the job queue
+#                      as in production (JOB_QUEUE_DRIVER=bullmq + `pnpm worker`).
 # Values come from the root .env (copy .env.example); defaults below are dev-only.
 name: salon-platform
 
@@ -37,5 +40,17 @@ services:
       - '1025:1025' # SMTP
       - '8025:8025' # web UI and HTTP API
 
+  redis:
+    image: redis:7-alpine
+    profiles: ['jobs']
+    restart: unless-stopped
+    # BullMQ needs keys kept: never evict them.
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - salon-redisdata:/data
+
 volumes:
   salon-pgdata:
+  salon-redisdata:
