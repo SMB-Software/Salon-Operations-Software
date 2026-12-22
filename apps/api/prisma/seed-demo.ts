@@ -2,7 +2,14 @@
  * Demo data for local development: one fully set-up business, "Lotus Hair &
  * Beauty" (slug `demo-lotus`), with two branches, a login for each role,
  * the service catalogue, staff with rosters and leave, clients with notes and
- * consent, and appointments from three weeks ago to ten days ahead.
+ * consent, and appointments from about two months ago to ten days ahead
+ * (some booked online, with deposits).
+ *
+ * seed-demo-operations.ts then runs the business on top of that: products,
+ * suppliers and stock; checkouts of every completed appointment (invoices,
+ * payments, cash drawers, tips, gift vouchers, packages, memberships, loyalty,
+ * commissions); expenses; locked payroll runs; messages and campaigns; online
+ * bookings and the waitlist.
  *
  *   pnpm --filter @salon/api db:seed:demo            # create (skipped if it exists)
  *   pnpm --filter @salon/api db:seed:demo --reset    # delete the demo business and recreate it
@@ -34,6 +41,11 @@ import {
   zonedTimeToUtc,
 } from '@salon/shared';
 import { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import {
+  type DemoAppointment,
+  type DemoCustomerRow,
+  seedOperations,
+} from './seed-demo-operations.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 if (process.env.NODE_ENV === 'production')
@@ -48,7 +60,8 @@ const SLUG = 'demo-lotus';
 const TZ = 'Asia/Colombo';
 const PASSWORD = process.env.DEMO_PASSWORD ?? 'Lotus-Demo-2026';
 const RESET = process.argv.includes('--reset');
-const PAST_DAYS = 21;
+// Long enough that the two previous calendar months have sales (payroll runs, reports).
+const PAST_DAYS = 60;
 const FUTURE_DAYS = 10;
 
 // --- Deterministic randomness ----------------------------------------------------
@@ -461,39 +474,151 @@ const minutesFromNow = (date: string, minute: number) =>
 const free = (busy: { start: number; end: number }[], start: number, end: number) =>
   busy.every((b) => end <= b.start || start >= b.end);
 
+/**
+ * Guard triggers that refuse deleting what the demo creates (locked payroll
+ * runs, lines of sent purchase orders) or the update that breaks the
+ * invoice ⇄ membership cycle. Switched off inside the reset transaction only
+ * (ALTER TABLE is transactional; the migration role owns the tables).
+ */
+const RESET_GUARDS: readonly [table: string, trigger: string][] = [
+  ['invoices', 'invoices_guard_update'],
+  ['payroll_periods', 'payroll_periods_guard'],
+  ['payrolls', 'payrolls_guard'],
+  ['payroll_items', 'payroll_items_guard'],
+  ['purchase_order_items', 'purchase_order_items_guard'],
+];
+
 async function deleteDemoTenant(tenantId: string): Promise<void> {
   // Child tables first; audit_logs are append-only and stay (they have no FK to tenants).
   const where = { where: { tenantId } };
-  await prisma.$transaction([
-    prisma.appointmentStatusHistory.deleteMany(where),
-    prisma.appointmentLine.deleteMany(where),
-    prisma.appointment.deleteMany(where),
-    prisma.employeeAttendance.deleteMany(where),
-    prisma.employeeLeave.deleteMany(where),
-    prisma.employeeShift.deleteMany(where),
-    prisma.employeeService.deleteMany(where),
-    prisma.employee.deleteMany(where),
-    prisma.serviceResource.deleteMany(where),
-    prisma.serviceAddon.deleteMany(where),
-    prisma.serviceBranchPrice.deleteMany(where),
-    prisma.service.deleteMany(where),
-    prisma.serviceCategory.deleteMany(where),
-    prisma.resource.deleteMany(where),
-    prisma.customerNote.deleteMany(where),
-    prisma.customer.updateMany({ where: { tenantId }, data: { mergedIntoId: null } }),
-    prisma.customer.deleteMany(where),
-    prisma.branchClosure.deleteMany(where),
-    prisma.branchBusinessHours.deleteMany(where),
-    prisma.userRole.deleteMany(where),
-    prisma.rolePermission.deleteMany(where),
-    prisma.role.deleteMany(where),
-    prisma.membershipBranch.deleteMany(where),
-    prisma.tenantMembership.deleteMany(where),
-    prisma.branchSetting.deleteMany(where),
-    prisma.branch.deleteMany(where),
-    prisma.businessSetting.deleteMany(where),
-    prisma.tenant.deleteMany({ where: { id: tenantId } }),
-  ]);
+  // Ledgers that point at their own rows: reversals go before what they reverse.
+  const reversals = { where: { tenantId, reversesId: { not: null } } };
+  await prisma.$transaction(
+    async (tx) => {
+      for (const [table, trigger] of RESET_GUARDS) {
+        await tx.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER "${trigger}"`);
+      }
+      // Phase 8–9: messages, marketing, online booking, waitlist.
+      await tx.staffNotificationRead.deleteMany(where);
+      await tx.staffNotification.deleteMany(where);
+      await tx.messageDelivery.deleteMany(where);
+      await tx.notification.deleteMany(where);
+      await tx.campaign.deleteMany(where);
+      await tx.customerSegment.deleteMany(where);
+      await tx.notificationTemplate.deleteMany(where);
+      await tx.notificationSetting.deleteMany(where);
+      await tx.outboxEvent.deleteMany(where);
+      await tx.waitlistEntry.deleteMany(where);
+      // Ledgers on invoices and payments.
+      await tx.loyaltyTransaction.deleteMany(reversals);
+      await tx.loyaltyTransaction.deleteMany(where);
+      await tx.giftVoucherTransaction.deleteMany(where);
+      await tx.packageUsage.deleteMany(reversals);
+      await tx.packageUsage.deleteMany(where);
+      await tx.commission.deleteMany(reversals);
+      await tx.commission.deleteMany(where);
+      // Payroll.
+      await tx.payrollItem.deleteMany(where);
+      await tx.payroll.deleteMany(where);
+      await tx.payrollPeriod.deleteMany(where);
+      await tx.employeeAdvance.deleteMany(where);
+      await tx.salaryStructureItem.deleteMany(where);
+      await tx.salaryStructure.deleteMany(where);
+      await tx.payrollContributionRule.deleteMany(where);
+      await tx.commissionRuleTier.deleteMany(where);
+      await tx.commissionRule.deleteMany(where);
+      // Stock.
+      await tx.stockMovement.deleteMany(reversals);
+      await tx.stockMovement.deleteMany(where);
+      await tx.stockBalance.deleteMany(where);
+      await tx.stockTransferItem.deleteMany(where);
+      await tx.stockTransfer.deleteMany(where);
+      await tx.stockAdjustment.deleteMany(where);
+      await tx.goodsReceiptItem.deleteMany(where);
+      await tx.goodsReceipt.deleteMany(where);
+      await tx.purchaseOrderItem.deleteMany(where);
+      await tx.purchaseOrder.deleteMany(where);
+      await tx.supplier.deleteMany(where);
+      await tx.serviceRecipeItem.deleteMany(where);
+      // Sales.
+      await tx.payment.deleteMany({ where: { tenantId, reversesPaymentId: { not: null } } });
+      await tx.payment.deleteMany(where);
+      await tx.creditNoteItem.deleteMany(where);
+      await tx.creditNote.deleteMany(where);
+      await tx.invoiceTax.deleteMany(where);
+      await tx.invoiceTip.deleteMany(where);
+      await tx.giftVoucher.deleteMany(where);
+      await tx.invoice.updateMany({ where: { tenantId }, data: { customerMembershipId: null } });
+      await tx.customerPackageItem.deleteMany(where);
+      await tx.customerPackage.deleteMany(where);
+      await tx.customerMembership.deleteMany(where);
+      await tx.invoiceItem.deleteMany(where);
+      await tx.invoice.deleteMany(where);
+      await tx.bookingDeposit.deleteMany(where);
+      await tx.onlineBooking.deleteMany(where);
+      await tx.cashDrawerMovement.deleteMany(where);
+      await tx.cashDrawerSession.deleteMany(where);
+      await tx.documentSequence.deleteMany(where);
+      await tx.idempotencyKey.deleteMany(where);
+      await tx.taxRate.deleteMany(where);
+      await tx.paymentMethod.deleteMany(where);
+      // Catalogues and settings of Phases 5–9.
+      await tx.packageService.deleteMany(where);
+      await tx.servicePackage.deleteMany(where);
+      await tx.membershipPlan.deleteMany(where);
+      await tx.loyaltyProgram.deleteMany(where);
+      await tx.productBatch.deleteMany(where);
+      await tx.product.deleteMany(where);
+      await tx.productCategory.deleteMany(where);
+      await tx.inventorySetting.deleteMany(where);
+      await tx.expenseAttachment.deleteMany(where);
+      await tx.expense.deleteMany(where);
+      await tx.expenseCategory.deleteMany(where);
+      await tx.onlineBookingService.deleteMany(where);
+      await tx.onlineBookingSetting.deleteMany(where);
+      await deleteCoreData(tx, tenantId);
+      // Run the deferred checks queued by the deletes now: a table with pending
+      // trigger events can't be altered.
+      await tx.$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE');
+      for (const [table, trigger] of RESET_GUARDS) {
+        await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER "${trigger}"`);
+      }
+    },
+    { timeout: 120_000, maxWait: 10_000 },
+  );
+}
+
+/** Phases 1–2: the business, its people, catalogue, clients and diary. */
+async function deleteCoreData(tx: Tx, tenantId: string): Promise<void> {
+  const where = { where: { tenantId } };
+  await tx.appointmentStatusHistory.deleteMany(where);
+  await tx.appointmentLine.deleteMany(where);
+  await tx.appointment.deleteMany(where);
+  await tx.employeeAttendance.deleteMany(where);
+  await tx.employeeLeave.deleteMany(where);
+  await tx.employeeShift.deleteMany(where);
+  await tx.employeeService.deleteMany(where);
+  await tx.employee.deleteMany(where);
+  await tx.serviceResource.deleteMany(where);
+  await tx.serviceAddon.deleteMany(where);
+  await tx.serviceBranchPrice.deleteMany(where);
+  await tx.service.deleteMany(where);
+  await tx.serviceCategory.deleteMany(where);
+  await tx.resource.deleteMany(where);
+  await tx.customerNote.deleteMany(where);
+  await tx.customer.updateMany({ where: { tenantId }, data: { mergedIntoId: null } });
+  await tx.customer.deleteMany(where);
+  await tx.branchClosure.deleteMany(where);
+  await tx.branchBusinessHours.deleteMany(where);
+  await tx.userRole.deleteMany(where);
+  await tx.rolePermission.deleteMany(where);
+  await tx.role.deleteMany(where);
+  await tx.membershipBranch.deleteMany(where);
+  await tx.tenantMembership.deleteMany(where);
+  await tx.branchSetting.deleteMany(where);
+  await tx.branch.deleteMany(where);
+  await tx.businessSetting.deleteMany(where);
+  await tx.tenant.deleteMany({ where: { id: tenantId } });
 }
 
 // --- Seed ------------------------------------------------------------------------------------
@@ -542,17 +667,25 @@ async function main(): Promise<void> {
   const receptionist = { id: userIds.get('reception@lotus.demo.test')!, name: 'Sanduni Fernando' };
 
   const today = localDate(new Date(), TZ);
+  const started = Date.now();
   const counts = await prisma.$transaction(
     async (tx) =>
       seedBusiness(tx, { today, ownerId, receptionist, userIds, permissionId, tenantKeys }),
-    { timeout: 120_000, maxWait: 10_000 },
+    { timeout: 600_000, maxWait: 10_000 },
   );
+  const ops = counts.operations;
 
   console.warn(
     [
-      `Seeded "Lotus Hair & Beauty" (slug ${SLUG}):`,
+      `Seeded "Lotus Hair & Beauty" (slug ${SLUG}) in ${Math.round((Date.now() - started) / 1000)} s:`,
       `  ${counts.branches} branches, ${counts.services} services, ${counts.resources} resources,`,
       `  ${counts.staff} staff, ${counts.customers} clients, ${counts.appointments} appointments (${today} ±)`,
+      `  ${ops.invoices} invoices, ${ops.payments} payments, ${ops.drawerSessions} cash drawer sessions,`,
+      `  ${ops.products} products, ${ops.stockMovements} stock movements, ${ops.purchaseOrders} purchase orders,`,
+      `  ${ops.commissions} commission entries, ${ops.payrollRuns} payroll runs, ${ops.expenses} expenses,`,
+      `  ${ops.packagesSold} packages and ${ops.membershipsSold} memberships sold, ${ops.giftVouchers} gift vouchers,`,
+      `  ${ops.onlineBookings} online bookings, ${ops.waitlist} waitlist entries,`,
+      `  ${ops.notifications} client messages, ${ops.campaigns} campaigns`,
       '',
       `Sign in with any of these (password ${process.env.DEMO_PASSWORD ? 'from DEMO_PASSWORD' : PASSWORD}):`,
       ...USERS.map(
@@ -596,7 +729,8 @@ async function seedBusiness(
       addressLine1: '42 Ward Place',
       city: 'Colombo',
       invoicePrefix: 'LHB',
-      serviceChargeRate: new Prisma.Decimal('0.1000'),
+      // A percentage: 10.0000 = 10%.
+      serviceChargeRate: new Prisma.Decimal('10.0000'),
       updatedById: ctx.ownerId,
     },
   });
@@ -819,12 +953,17 @@ async function seedBusiness(
   };
 
   // Clients, with a duplicate pair left unmerged to demo merging.
-  const customers: { id: string; name: string; phone: string | null }[] = [];
+  const customers: DemoCustomerRow[] = [];
   for (let i = 0; i < 40; i += 1) {
     const first = FIRST[i % FIRST.length]!;
     const last = LAST[(i * 7) % LAST.length]!;
     const fullName = `${first} ${last}`;
     const consent = { sms: chance(0.6), whatsapp: chance(0.5), email: chance(0.3) };
+    // Appointment messages: most clients say yes at the desk; a few never do.
+    const reminders =
+      i % 9 === 4
+        ? { sms: false, whatsapp: false, email: false }
+        : { sms: chance(0.7), whatsapp: chance(0.75), email: chance(0.4) };
     const row = await tx.customer.create({
       data: {
         tenantId,
@@ -842,18 +981,31 @@ async function seedBusiness(
           : null,
         city: pick(CITIES),
         allergies: chance(0.12) ? pick(ALLERGIES) : null,
+        preferredLocale: i % 11 === 3 ? 'si-LK' : i % 13 === 7 ? 'ta-LK' : null,
         marketingSms: consent.sms,
         marketingWhatsapp: consent.whatsapp,
         marketingEmail: consent.email,
-        consentUpdatedAt:
-          consent.sms || consent.whatsapp || consent.email
-            ? at(addDays(today, -60 - i), 660)
-            : null,
+        remindersSms: reminders.sms,
+        remindersWhatsapp: reminders.whatsapp,
+        remindersEmail: reminders.email,
+        consentUpdatedAt: Object.values({ ...consent, ...reminders }).some(Boolean)
+          ? at(addDays(today, -PAST_DAYS - 20 - i), 660)
+          : null,
         createdById: ctx.receptionist.id,
-        createdAt: at(addDays(today, -180 + i * 3), 600),
+        // Every profile exists before the appointment history starts.
+        createdAt: at(addDays(today, -PAST_DAYS - 300 + i * 6), 600),
       },
     });
-    customers.push({ id: row.id, name: fullName, phone: row.phone });
+    customers.push({
+      id: row.id,
+      name: fullName,
+      phone: row.phone,
+      email: row.email,
+      locale: row.preferredLocale,
+      marketing: consent,
+      reminders,
+      dateOfBirth: row.dateOfBirth,
+    });
     if (chance(0.3)) {
       await tx.customerNote.create({
         data: {
@@ -899,6 +1051,8 @@ async function seedBusiness(
     guestName: string | null;
     source: AppointmentSource;
     notes: string | null;
+    /** Online bookings whose deposit is still awaited, or whose hold ran out. */
+    hold?: 'PENDING' | 'EXPIRED';
     lines: {
       serviceKey: string;
       employeeId: string;
@@ -1039,12 +1193,18 @@ async function seedBusiness(
           }
           const walkIn = chance(0.1);
           const guest = walkIn && chance(0.5);
+          // About one booking in seven is made by the client on the booking page.
+          const online = !walkIn && chance(0.15);
           planned.push({
             branch: person.branch,
             date,
             customerId: guest ? null : pick(customers).id,
             guestName: guest ? pick(['Walk-in', 'Guest']) + ` ${pick(FIRST)}` : null,
-            source: walkIn ? 'WALK_IN' : pick(['FRONT_DESK', 'FRONT_DESK', 'PHONE'] as const),
+            source: walkIn
+              ? 'WALK_IN'
+              : online
+                ? 'ONLINE'
+                : pick(['FRONT_DESK', 'FRONT_DESK', 'PHONE'] as const),
             notes: chance(0.08) ? 'Running 10 minutes late, called ahead.' : null,
             lines,
           });
@@ -1056,6 +1216,13 @@ async function seedBusiness(
 
   // Statuses from the clock: past → done (some cancelled / no-show); now → in service; later → booked.
   const nowMinute = toZonedParts(new Date(), TZ).minute;
+  // Two online bookings a few days out: one still waiting for its deposit,
+  // one whose hold ran out (the time was released).
+  const laterOnline = planned.filter((p) => p.source === 'ONLINE' && p.date > addDays(today, 2));
+  if (laterOnline[0]) laterOnline[0].hold = 'PENDING';
+  if (laterOnline[3]) laterOnline[3].hold = 'EXPIRED';
+  const ONLINE_ACTOR = 'Online booking';
+  const appointments: DemoAppointment[] = [];
   let created = 0;
   for (const p of planned) {
     const start = Math.min(...p.lines.map((l) => l.start));
@@ -1077,20 +1244,26 @@ async function seedBusiness(
     else if (fromNow <= 0) status = 'IN_SERVICE';
     else if (fromNow < 60 * 24 * 2) status = chance(0.6) ? 'CONFIRMED' : 'BOOKED';
     else status = chance(0.05) ? 'CANCELLED' : chance(0.3) ? 'CONFIRMED' : 'BOOKED';
+    // Online bookings are confirmed when their deposit is paid.
+    if (p.source === 'ONLINE' && status === 'BOOKED') status = 'CONFIRMED';
+    if (p.hold === 'PENDING') status = 'BOOKED';
+    if (p.hold === 'EXPIRED') status = 'CANCELLED';
 
     const startsAt = at(p.date, start);
     const endsAt = at(p.date, end);
     // Nothing in the history may lie in the future.
     const now = Date.now();
     const bookedAt =
-      p.source === 'WALK_IN'
-        ? new Date(Math.min(startsAt.getTime() - 10 * 60_000, now - 5 * 60_000))
-        : new Date(
-            Math.min(
-              startsAt.getTime() - (1 + Math.floor(random() * 10)) * 86_400_000,
-              now - (2 + Math.floor(random() * 72)) * 3_600_000,
-            ),
-          );
+      p.hold === 'PENDING'
+        ? new Date(now - 8 * 60_000)
+        : p.source === 'WALK_IN'
+          ? new Date(Math.min(startsAt.getTime() - 10 * 60_000, now - 5 * 60_000))
+          : new Date(
+              Math.min(
+                startsAt.getTime() - (1 + Math.floor(random() * 10)) * 86_400_000,
+                now - (2 + Math.floor(random() * 72)) * 3_600_000,
+              ),
+            );
     const between = (wanted: number) =>
       new Date(Math.max(bookedAt.getTime() + 60_000, Math.min(wanted, now - 60_000)));
     const cancelled = status === 'CANCELLED' || status === 'NO_SHOW';
@@ -1109,23 +1282,30 @@ async function seedBusiness(
         endsAt,
         notes: p.notes,
         cancellationReason:
-          status === 'CANCELLED'
-            ? pick(['Client called to cancel', 'Unwell', 'Clashed with work'])
-            : null,
+          p.hold === 'EXPIRED'
+            ? 'Deposit not paid in time'
+            : status === 'CANCELLED'
+              ? p.source === 'ONLINE'
+                ? 'Cancelled online by the client'
+                : pick(['Client called to cancel', 'Unwell', 'Clashed with work'])
+              : null,
         checkedInAt,
         startedAt: status === 'IN_SERVICE' || status === 'COMPLETED' ? startsAt : null,
         completedAt: status === 'COMPLETED' ? endsAt : null,
         cancelledAt:
-          status === 'CANCELLED'
-            ? between(startsAt.getTime() - 3 * 3_600_000)
-            : status === 'NO_SHOW'
-              ? new Date(startsAt.getTime() + 20 * 60_000)
-              : null,
-        createdById: ctx.receptionist.id,
+          p.hold === 'EXPIRED'
+            ? between(bookedAt.getTime() + 30 * 60_000)
+            : status === 'CANCELLED'
+              ? between(startsAt.getTime() - 3 * 3_600_000)
+              : status === 'NO_SHOW'
+                ? new Date(startsAt.getTime() + 20 * 60_000)
+                : null,
+        // The client booked it themselves on the public page.
+        createdById: p.source === 'ONLINE' ? null : ctx.receptionist.id,
         createdAt: bookedAt,
       },
     });
-    await tx.appointmentLine.createMany({
+    const lineRows = await tx.appointmentLine.createManyAndReturn({
       data: p.lines.map((l, i) => {
         const service = services.get(l.serviceKey)!;
         return {
@@ -1142,13 +1322,42 @@ async function seedBusiness(
         };
       }),
     });
+    appointments.push({
+      id: appointment.id,
+      branch: p.branch,
+      date: p.date,
+      customerId: p.customerId,
+      guestName: p.guestName,
+      status,
+      source: p.source,
+      hold: p.hold ?? null,
+      startsAt,
+      endsAt,
+      createdAt: bookedAt,
+      cancelledAt: appointment.cancelledAt,
+      lines: [...lineRows]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((row, i) => ({
+          id: row.id,
+          serviceKey: p.lines[i]!.serviceKey,
+          serviceId: row.serviceId,
+          employeeId: row.employeeId,
+          price: row.price.toFixed(2),
+          startsAt: row.startsAt,
+          endsAt: row.endsAt,
+        })),
+    });
 
     // History that matches the status.
     const steps: { to: AppointmentStatus; when: Date; reason?: string | null }[] = [];
     if (p.source === 'WALK_IN') steps.push({ to: 'CHECKED_IN', when: bookedAt });
     else {
       steps.push({ to: 'BOOKED', when: bookedAt });
-      if (
+      if (p.source === 'ONLINE') {
+        // Confirmed a few minutes after booking, when the deposit was paid.
+        if (!p.hold)
+          steps.push({ to: 'CONFIRMED', when: between(bookedAt.getTime() + 3 * 60_000) });
+      } else if (
         status === 'CONFIRMED' ||
         (status !== 'BOOKED' && status !== 'CANCELLED' && chance(0.7))
       ) {
@@ -1175,8 +1384,14 @@ async function seedBusiness(
         fromStatus: i === 0 ? null : ordered[i - 1]!.to,
         toStatus: s.to,
         reason: s.reason ?? null,
-        changedById: ctx.receptionist.id,
-        changedByName: ctx.receptionist.name,
+        // Online: the booking page books it and the paid deposit confirms it;
+        // the hold running out cancels it.
+        ...(p.source === 'ONLINE' &&
+        (s.to === 'BOOKED' ||
+          (s.to === 'CONFIRMED' && i === 1) ||
+          (s.to === 'CANCELLED' && p.hold === 'EXPIRED'))
+          ? { changedById: null, changedByName: ONLINE_ACTOR }
+          : { changedById: ctx.receptionist.id, changedByName: ctx.receptionist.name }),
         createdAt: s.when,
       })),
     });
@@ -1209,7 +1424,52 @@ async function seedBusiness(
     }
   }
 
+  const operations = await seedOperations(tx, {
+    tenantId,
+    today,
+    timezone: TZ,
+    firstDay: addDays(today, -PAST_DAYS),
+    random,
+    users: {
+      owner: { id: ctx.ownerId, name: USERS[0].fullName },
+      receptionist: ctx.receptionist,
+      kandyManager: {
+        id: ctx.userIds.get('manager.kandy@lotus.demo.test')!,
+        name: 'Ruwan Jayasinghe',
+      },
+      accountant: { id: ctx.userIds.get('accounts@lotus.demo.test')!, name: 'Nimali de Silva' },
+    },
+    branches: BRANCHES.map((b) => ({
+      code: b.code,
+      id: branchId.get(b.code)!,
+      name: b.name,
+      phone: b.phone,
+      hours: b.hours as Record<number, readonly [number, number]>,
+      closedOn: b.code === 'KDY' ? [closureDate] : [],
+    })),
+    categoryIds: categoryId,
+    services: [...services.values()].map((s) => ({
+      id: s.id,
+      key: s.key,
+      name: s.name,
+      category: s.category,
+      price: s.price,
+      kandyPrice: s.kandy?.price ?? s.price,
+    })),
+    staff: staff.map((s, i) => ({
+      id: s.id,
+      fullName: s.fullName,
+      branch: s.branch,
+      jobTitle: s.jobTitle,
+      skills: s.skills,
+      hiredOn: addDays(today, -400 - i * 90),
+    })),
+    customers,
+    appointments,
+  });
+
   return {
+    operations,
     branches: BRANCHES.length,
     services: SERVICES.length,
     resources: RESOURCES.length,
