@@ -68,8 +68,8 @@ The API connects as **`salon_app`**, a role that can't bypass row-level security
 
 1. Create a Supabase project. Disable the Data API (the app never uses it).
 2. In `apps/api/.env` set `MIGRATION_DATABASE_URL` to the **direct** (or session pooler) connection string as `postgres`.
-3. `pnpm db:deploy`, then run `scripts/db/enable-app-role-login.sql` in the Supabase SQL editor with a generated password.
-4. Set `DATABASE_URL` to the **transaction pooler** string with user `salon_app.<project-ref>` and that password.
+3. `pnpm db:deploy`, then run `scripts/db/enable-app-role-login.sql` and `scripts/db/enable-system-role-login.sql` in the Supabase SQL editor, each with its own generated password.
+4. Set `DATABASE_URL` to the **transaction pooler** string with user `salon_app.<project-ref>` and its password, and `DATABASE_SYSTEM_URL` to the same string with user `salon_system.<project-ref>` and its password.
 5. `pnpm db:seed`.
 
 Never run `db:migrate` (`prisma migrate dev`) against a hosted database.
