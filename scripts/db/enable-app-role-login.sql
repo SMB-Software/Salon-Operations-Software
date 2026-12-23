@@ -6,7 +6,7 @@
 -- Then set DATABASE_URL to connect as salon_app. Through the Supabase pooler
 -- the user name is "salon_app.<project-ref>".
 
-ALTER ROLE salon_app WITH LOGIN PASSWORD 'REPLACE_WITH_GENERATED_SECRET';
+ALTER ROLE salon_app WITH LOGIN PASSWORD 'salon_app_123';
 
 -- Verify: both must be false.
 SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'salon_app';

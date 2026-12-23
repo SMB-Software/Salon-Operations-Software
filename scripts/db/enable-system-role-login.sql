@@ -6,7 +6,7 @@
 -- Then set DATABASE_SYSTEM_URL to connect as salon_system. Through the Supabase
 -- pooler the user name is "salon_system.<project-ref>".
 
-ALTER ROLE salon_system WITH LOGIN PASSWORD 'REPLACE_WITH_GENERATED_SECRET';
+ALTER ROLE salon_system WITH LOGIN PASSWORD 'salon_system_123';
 
 -- Verify: rolsuper must be false, rolbypassrls true, and it must own no tables.
 SELECT r.rolname, r.rolsuper, r.rolbypassrls,
